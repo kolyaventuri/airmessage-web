@@ -1,72 +1,73 @@
-import ByteBuffer from "bytebuffer";
+import {maxPacketAllocation} from "../direct/framing";
 
-const textDecoder = new TextDecoder();
+const textDecoder = new TextDecoder("utf-8", {fatal: true, ignoreBOM: true});
 
 export default class AirUnpacker {
-	private readonly buffer: ByteBuffer;
-	
+	private readonly view: DataView<ArrayBuffer>;
+	private offset = 0;
+
 	constructor(data: ArrayBuffer) {
-		this.buffer = ByteBuffer.wrap(data);
+		this.view = new DataView(data);
 	}
-	
+
 	unpackBoolean(): boolean {
-		return this.buffer.readByte() === 1;
+		return this.view.getUint8(this.offset++) !== 0;
 	}
-	
+
 	unpackShort(): number {
-		return this.buffer.readShort();
+		const result = this.view.getInt16(this.offset);
+		this.offset += 2;
+		return result;
 	}
-	
+
 	unpackInt(): number {
-		return this.buffer.readInt();
+		const result = this.view.getInt32(this.offset);
+		this.offset += 4;
+		return result;
 	}
-	//unpackInt alias
-	unpackArrayHeader: () => number = this.unpackInt;
-	
-	//https://stackoverflow.com/questions/14200071/javascript-read-8-bytes-to-64-bit-integer
-	//https://stackoverflow.com/questions/14002205/read-int64-from-node-js-buffer-with-precision-loss
+
+	unpackArrayHeader(): number {
+		const count = this.unpackInt();
+		// Every v5 array element has at least a four-byte length or type.
+		if(count < 0 || count >= maxPacketAllocation || count > (this.view.byteLength - this.offset) / 4) {
+			throw new RangeError("Invalid AirMessage array count");
+		}
+		return count;
+	}
+
 	unpackLong(): number {
-		const high = this.buffer.readUint32();
-		const low = this.buffer.readUint32();
-		
-		let val: number = high * 4294967296 + low;
-		if(val < 0) val += 4294967296;
-		return val;
+		const value = Number(this.view.getBigInt64(this.offset));
+		if(!Number.isSafeInteger(value)) throw new RangeError("AirMessage integer exceeds safe precision");
+		this.offset += 8;
+		return value;
 	}
-	
-	unpackDouble(): number {
-		return this.buffer.readDouble();
-	}
-	
+
 	unpackString(): string {
 		return textDecoder.decode(this.unpackPayload());
 	}
-	
+
 	unpackNullableString(): string | undefined {
-		if(this.unpackBoolean()) {
-			return this.unpackString();
-		} else {
-			return undefined;
-		}
+		return this.unpackBoolean() ? this.unpackString() : undefined;
 	}
-	
+
 	unpackStringArray(): string[] {
 		const length = this.unpackArrayHeader();
-		const value: string[] = [];
-		for(let i = 0; i < length; i++) value[i] = this.unpackString();
-		return value;
+		const result: string[] = [];
+		for(let i = 0; i < length; i++) result.push(this.unpackString());
+		return result;
 	}
-	
+
 	unpackPayload(): ArrayBuffer {
 		const length = this.unpackInt();
-		return this.buffer.readBytes(length).toArrayBuffer();
-	}
-	
-	unpackNullablePayload(): ArrayBuffer | undefined {
-		if(this.unpackBoolean()) {
-			return this.unpackPayload();
-		} else {
-			return undefined;
+		if(length < 0 || length >= maxPacketAllocation || length > this.view.byteLength - this.offset) {
+			throw new RangeError("Invalid AirMessage payload length");
 		}
+		const payload = this.view.buffer.slice(this.offset, this.offset + length);
+		this.offset += length;
+		return payload;
+	}
+
+	unpackNullablePayload(): ArrayBuffer | undefined {
+		return this.unpackBoolean() ? this.unpackPayload() : undefined;
 	}
 }

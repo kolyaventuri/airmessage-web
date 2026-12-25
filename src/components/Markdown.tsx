@@ -1,12 +1,13 @@
 import React from "react";
 import ReactMarkdown, {MarkdownToJSX} from "markdown-to-jsx";
-import {Link, makeStyles, styled, Typography} from "@mui/material";
+import {Link, styled, Typography} from "@mui/material";
 
 const SpacedListItem = styled("li")(({ theme }) => ({
 	marginTop: theme.spacing(1),
 }));
 
 const options: MarkdownToJSX.Options = {
+	disableParsingRawHTML: true,
 	overrides: {
 		h1: {
 			component: Typography,
@@ -19,11 +20,11 @@ const options: MarkdownToJSX.Options = {
 		h3: { component: Typography, props: { gutterBottom: true, variant: "subtitle1" } },
 		h4: {
 			component: Typography,
-			props: { gutterBottom: true, variant: "caption", paragraph: true },
+			props: { gutterBottom: true, variant: "caption", sx: {marginBottom: 2} },
 		},
 		span: { component: Typography },
-		p: { component: Typography, props: { paragraph: true } },
-		a: { component: Link, props: { target: "_blank", rel: "noopener"} },
+		p: { component: Typography, props: { sx: {marginBottom: 2} } },
+		a: { component: Link, props: { target: "_blank", rel: "noopener noreferrer"} },
 		li: { component: SpacedListItem },
 	},
 };

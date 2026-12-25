@@ -24,16 +24,13 @@ export default function SidebarBanner(props: {
 				paddingBottom: props.button ? 1 : 2
 			}}
 			variant="outlined">
-			<Box marginLeft={1} marginRight={2}>
+			<Box sx={{marginLeft: 1, marginRight: 2}}>
 				{props.icon}
 			</Box>
 			
-			<Stack
-				flexGrow={1}
-				gap={1}
-				direction="column">
-				<Typography display="inline">{props.message}</Typography>
-				<Stack direction="row" gap={2} justifyContent="end">
+			<Stack direction="column" sx={{flexGrow: 1, gap: 1}}>
+				<Typography sx={{display: "inline"}}>{props.message}</Typography>
+				<Stack direction="row" sx={{gap: 2, justifyContent: "end"}}>
 					{props.secondaryButton !== undefined && (
 						<Button
 							color="primary"

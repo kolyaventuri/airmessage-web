@@ -1,26 +1,24 @@
-import React, {useCallback, useContext, useEffect, useState} from "react";
+import React, {useCallback, useContext, useState} from "react";
 import styles from "./Sidebar.module.css";
 import AirMessageLogo from "../../logo/AirMessageLogo";
-import {Box, Collapse, IconButton, List, Menu, MenuItem, Stack, Toolbar} from "@mui/material";
+import {Box, Button, Collapse, IconButton, List, Menu, MenuItem, Stack, Toolbar, Typography} from "@mui/material";
 import ListConversation from "./ListConversation";
 import {Conversation} from "../../../data/blocks";
 import ConnectionBanner from "./ConnectionBanner";
 import {ConnectionErrorCode, FaceTimeLinkErrorCode} from "../../../data/stateCodes";
-import {AddRounded, Contacts, MoreVertRounded, SyncProblem, Update, VideoCallOutlined} from "@mui/icons-material";
+import AddRounded from "@mui/icons-material/AddRounded";
+import MoreVertRounded from "@mui/icons-material/MoreVertRounded";
+import VideoCallOutlined from "@mui/icons-material/VideoCallOutlined";
 import ChangelogDialog from "../dialog/ChangelogDialog";
-import FeedbackDialog from "shared/components/messaging/dialog/FeedbackDialog";
-import SignOutDialog from "shared/components/messaging/dialog/SignOutDialog";
-import RemoteUpdateDialog from "shared/components/messaging/dialog/RemoteUpdateDialog";
-import ServerUpdateData from "shared/data/serverUpdateData";
+import DisconnectDialog from "shared/components/messaging/dialog/DisconnectDialog";
 import * as ConnectionManager from "../../../connection/connectionManager";
-import {RemoteUpdateListener} from "../../../connection/connectionManager";
-import SidebarBanner from "shared/components/messaging/master/SidebarBanner";
 import {SnackbarContext} from "shared/components/control/SnackbarProvider";
 import FaceTimeLinkDialog from "shared/components/messaging/dialog/FaceTimeLinkDialog";
-import {useIsFaceTimeSupported, useNonNullableCacheState} from "shared/util/hookUtils";
-import UpdateRequiredDialog from "../dialog/UpdateRequiredDialog";
+import {useIsFaceTimeSupported} from "shared/util/hookUtils";
 import ConversationSkeleton from "shared/components/skeleton/ConversationSkeleton";
 import {TransitionGroup} from "react-transition-group";
+import {getNotificationUtils} from "shared/interface/notification/notificationUtils";
+import {isFaceTimeLink} from "shared/components/calling/faceTimeLink";
 
 export default function Sidebar(props: {
 	conversations: Conversation[] | undefined;
@@ -28,49 +26,37 @@ export default function Sidebar(props: {
 	onConversationSelected: (id: number) => void;
 	onCreateSelected: () => void;
 	errorBanner?: ConnectionErrorCode;
-	needsServerUpdate?: boolean;
-	needsPeoplePermission?: boolean;
-	onRequestPeoplePermission?: () => void;
 }) {
 	const displaySnackbar = useContext(SnackbarContext);
 	
 	//The anchor element for the overflow menu
 	const [overflowMenu, setOverflowMenu] = useState<HTMLElement | null>(null);
-	useEffect(() => {
-		//Don't hold dangling references to DOM elements
-		return () => {
-			setOverflowMenu(null);
-		};
-	}, [setOverflowMenu]);
-	
+
 	const openOverflowMenu = useCallback((event: React.MouseEvent<HTMLElement>) => {
 		setOverflowMenu(event.currentTarget);
 	}, [setOverflowMenu]);
 	const closeOverflowMenu = useCallback(() => {
 		setOverflowMenu(null);
 	}, [setOverflowMenu]);
+
+	const enableNotifications = async () => {
+		closeOverflowMenu();
+		try {
+			const permission = await getNotificationUtils().requestPermission();
+			if(permission === "denied") {
+				displaySnackbar({message: "Allow notifications in your browser settings to receive alerts."});
+			}
+		} catch {
+			displaySnackbar({message: "Notifications are unavailable in this browser."});
+		}
+	};
 	
-	const [isChangelogDialog, showChangelogDialog, hideChangelogDialog] = useSidebarDialog(closeOverflowMenu);
-	const [isFeedbackDialog, showFeedbackDialog, hideFeedbackDialog] = useSidebarDialog(closeOverflowMenu);
-	const [isSignOutDialog, showSignOutDialog, hideSignOutDialog] = useSidebarDialog(closeOverflowMenu);
-	const [isRemoteUpdateDialog, showRemoteUpdateDialog, hideRemoteUpdateDialog] = useSidebarDialog();
-	const [isUpdateRequiredDialog, showUpdateRequiredDialog, hideUpdateRequiredDialog] = useSidebarDialog();
+	const [dialog, setDialog] = useState<"changelog" | "disconnect">();
+	function openDialog(name: "changelog" | "disconnect") {
+		closeOverflowMenu();
+		setDialog(name);
+	}
 	const [faceTimeLinkDialog, setFaceTimeLinkDialog] = useState<string | undefined>(undefined);
-	
-	//Keep track of remote updates
-	const [remoteUpdate, remoteUpdateCache, setRemoteUpdate] = useNonNullableCacheState<ServerUpdateData | undefined>(
-		undefined,
-		{id: 0, notes: "", protocolRequirement: [], remoteInstallable: false, version: ""}
-	);
-	useEffect(() => {
-		const listener: RemoteUpdateListener = {onUpdate: setRemoteUpdate};
-		ConnectionManager.addRemoteUpdateListener(listener);
-		
-		return () => {
-			ConnectionManager.removeRemoteUpdateListener(listener);
-			setRemoteUpdate(undefined);
-		};
-	}, [setRemoteUpdate]);
 	
 	//Keep track of whether FaceTime is supported
 	const isFaceTimeSupported = useIsFaceTimeSupported();
@@ -81,10 +67,18 @@ export default function Sidebar(props: {
 		
 		try {
 			const link = await ConnectionManager.requestFaceTimeLink();
+			if(!isFaceTimeLink(link)) {
+				displaySnackbar({message: "The server returned an invalid FaceTime link."});
+				return;
+			}
 			
 			//Prefer web share, fall back to displaying a dialog
 			if(navigator.share) {
-				await navigator.share({text: link});
+				try {
+					await navigator.share({url: link});
+				} catch(error) {
+					if(!(error instanceof DOMException && error.name === "AbortError")) setFaceTimeLinkDialog(link);
+				}
 			} else {
 				setFaceTimeLinkDialog(link);
 			}
@@ -100,12 +94,9 @@ export default function Sidebar(props: {
 	}, [setFaceTimeLinkLoading, displaySnackbar]);
 	
 	return (
-		<Stack height="100%">
-			<ChangelogDialog isOpen={isChangelogDialog} onDismiss={hideChangelogDialog} />
-			<FeedbackDialog isOpen={isFeedbackDialog} onDismiss={hideFeedbackDialog} />
-			<SignOutDialog isOpen={isSignOutDialog} onDismiss={hideSignOutDialog} />
-			<RemoteUpdateDialog isOpen={isRemoteUpdateDialog} onDismiss={hideRemoteUpdateDialog} update={remoteUpdateCache} />
-			<UpdateRequiredDialog isOpen={isUpdateRequiredDialog} onDismiss={hideUpdateRequiredDialog} />
+		<Stack sx={{height: "100%"}}>
+			<ChangelogDialog isOpen={dialog === "changelog"} onDismiss={() => setDialog(undefined)} />
+			<DisconnectDialog isOpen={dialog === "disconnect"} onDismiss={() => setDialog(undefined)} />
 			<FaceTimeLinkDialog isOpen={faceTimeLinkDialog !== undefined} onDismiss={() => setFaceTimeLinkDialog(undefined)} link={faceTimeLinkDialog ?? ""} />
 			
 			<Toolbar>
@@ -116,6 +107,7 @@ export default function Sidebar(props: {
 				<Box sx={{display: "flex"}}>
 					{isFaceTimeSupported && (
 						<IconButton
+							aria-label="Create FaceTime link"
 							size="large"
 							onClick={createFaceTimeLink}
 							disabled={isFaceTimeLinkLoading}>
@@ -124,6 +116,7 @@ export default function Sidebar(props: {
 					)}
 					
 					<IconButton
+						aria-label="New conversation"
 						size="large"
 						onClick={props.onCreateSelected}
 						disabled={props.conversations === undefined}>
@@ -131,11 +124,11 @@ export default function Sidebar(props: {
 					</IconButton>
 					
 					<IconButton
+						aria-label="More options"
 						aria-haspopup="true"
 						size="large"
 						edge="end"
-						onClick={openOverflowMenu}
-						disabled={props.conversations === undefined}>
+						onClick={openOverflowMenu}>
 						<MoreVertRounded />
 					</IconButton>
 					
@@ -152,42 +145,30 @@ export default function Sidebar(props: {
 						}}
 						open={!!overflowMenu}
 						onClose={closeOverflowMenu}>
-						<MenuItem onClick={showChangelogDialog}>What&apos;s new</MenuItem>
-						<MenuItem onClick={showFeedbackDialog}>Help and feedback</MenuItem>
-						<MenuItem onClick={showSignOutDialog}>Sign out</MenuItem>
+						{getNotificationUtils().canRequestPermission() && (
+							<MenuItem onClick={enableNotifications}>Enable notifications</MenuItem>
+						)}
+						<MenuItem onClick={() => openDialog("changelog")}>What&apos;s new</MenuItem>
+						<MenuItem onClick={() => openDialog("disconnect")}>Disconnect</MenuItem>
 					</Menu>
 				</Box>
 			</Toolbar>
 			
 			{props.errorBanner !== undefined && <ConnectionBanner error={props.errorBanner} /> }
 			
-			{props.needsPeoplePermission && (
-				<SidebarBanner
-					icon={<Contacts />}
-					message="Allow access to contacts to show names and pictures"
-					button="Enable"
-					onClickButton={props.onRequestPeoplePermission} />
-			)}
-			
-			{remoteUpdate !== undefined && (
-				<SidebarBanner
-					icon={<Update />}
-					message="A server update is available"
-					button="Details"
-					onClickButton={showRemoteUpdateDialog} />
-			)}
-			
-			{props.needsServerUpdate && (
-				<SidebarBanner
-					icon={<SyncProblem />}
-					message="Your server needs to be updated"
-					button="Details"
-					onClickButton={showUpdateRequiredDialog} />
-			)}
-			
-			{props.conversations !== undefined ? (
-				<List className={styles.sidebarList}>
-					<TransitionGroup>
+			{props.conversations?.length === 0 ? (
+				<Stack spacing={1} sx={{flex: 1, alignItems: "center", justifyContent: "center", px: 3, textAlign: "center"}}>
+					<Typography component="h2" variant="h6">No conversations yet</Typography>
+					<Typography variant="body2" color="text.secondary" sx={{maxWidth: 280}}>
+						Conversations from Messages on your Mac will appear here.
+					</Typography>
+					<Button onClick={props.onCreateSelected} startIcon={<AddRounded />} sx={{textTransform: "none"}}>
+						Write a message
+					</Button>
+				</Stack>
+			) : props.conversations !== undefined ? (
+				<List component="div" className={styles.sidebarList}>
+					<TransitionGroup component={null}>
 						{props.conversations.map((conversation) => (
 							<Collapse key={conversation.localID}>
 								<ListConversation
@@ -206,29 +187,4 @@ export default function Sidebar(props: {
 			)}
 		</Stack>
 	);
-}
-
-/**
- * Creates a toggleable state for a sidebar dialog
- * @param openCallback A callback invoked when the menu is opened
- */
-function useSidebarDialog(openCallback?: VoidFunction): [boolean, VoidFunction, VoidFunction] {
-	const [showDialog, setShowDialog] = useState(false);
-	
-	const openDialog = useCallback(() => {
-		openCallback?.();
-		setShowDialog(true);
-	}, [openCallback, setShowDialog]);
-	const closeDialog = useCallback(() => {
-		setShowDialog(false);
-	}, [setShowDialog]);
-	
-	useEffect(() => {
-		//Close the dialog on unmount
-		return () => {
-			setShowDialog(false);
-		};
-	}, [setShowDialog]);
-	
-	return [showDialog, openDialog, closeDialog];
 }

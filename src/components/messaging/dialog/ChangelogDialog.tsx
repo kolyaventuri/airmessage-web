@@ -1,7 +1,7 @@
 import {appVersion, getFormattedBuildDate, releaseHash} from "shared/data/releaseInfo";
 import {Dialog, DialogContent, DialogTitle, Typography} from "@mui/material";
 import Markdown from "shared/components/Markdown";
-import changelog from "shared/resources/text/changelog.md";
+import changelog from "shared/resources/text/changelog.md?raw";
 import React from "react";
 
 /**
@@ -12,7 +12,7 @@ export default function ChangelogDialog(props: {isOpen: boolean, onDismiss: () =
 	const buildDate = getFormattedBuildDate();
 	const buildVersion = `AirMessage for web ${appVersion}`;
 	const detailedBuildVersion = buildVersion + ` (${releaseHash ?? "unlinked"})`;
-	const buildTitle = buildVersion + (buildDate ? (`, ${WPEnv.ENVIRONMENT === "production" ? "released" : "built"} ${buildDate}`) : "");
+	const buildTitle = buildVersion + (buildDate ? ` · built ${buildDate}` : "");
 	
 	return (
 		<Dialog

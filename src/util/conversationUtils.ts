@@ -20,8 +20,6 @@ import {
 import {parsePhoneNumberFromString} from "libphonenumber-js";
 import {buildListString} from "shared/util/languageUtils";
 import {MessageFlow} from "shared/util/messageFlow";
-import {PeopleContext, PeopleState} from "shared/state/peopleState";
-import {useContext, useMemo} from "react";
 
 //Message burst - Sending single messages one after the other
 //Used to decide if adjacent messages should be "attached" together
@@ -30,15 +28,8 @@ export const thresholdAnchor = 30 * 1000; //30 seconds
 //Used to decide if a time divider should be displayed
 export const thresholdHeader = 5 * 60 * 1000; //5 minutes
 
-/**
- * Builds a conversation title from a list of members
- */
-export function getMemberTitleSync(members: string[], peopleState: PeopleState): string {
-	return buildListString(
-		members.map((address) =>
-			peopleState.getPerson(address)?.name
-			?? address)
-	);
+export function getConversationTitle(conversation: Pick<Conversation, "name" | "members">): string {
+	return conversation.name?.trim() || buildListString(conversation.members.map(formatAddress)) || "Unknown conversation";
 }
 
 export function mimeTypeToDisplay(type: string): string {
@@ -121,19 +112,9 @@ export function messageItemToConversationPreview(messageItem: MessageItem): Conv
 }
 
 export function formatAddress(address: string): string {
-	if(address.includes("@")) {
-		//Email addresses can't be formatted
-		return address;
-	}
-	
-	const phone = parsePhoneNumberFromString(address);
-	if(phone) {
-		//Format phone numbers with national formatting (ex. (213) 373-4135)
-		return phone.formatNational();
-	}
-	
-	//Unknown address format
-	return address;
+	if(!address.startsWith("+")) return address;
+	const phone = parsePhoneNumberFromString(address, {extract: false});
+	return phone?.isValid() ? phone.formatInternational() : address;
 }
 
 let nextConversationLocalID = 0;

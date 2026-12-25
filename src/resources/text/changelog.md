@@ -1,1 +1,4 @@
-This update improves integration with Google sign-in and Google Contacts on browsers with tracking prevention
+- Connect to your Mac with a server password and the local AirMessage bridge.
+- Start conversations by entering a phone number or an email address.
+- Choose whether to enable desktop notifications in the conversation menu.
+- Keep drafts and queued attachments separate when switching conversations.

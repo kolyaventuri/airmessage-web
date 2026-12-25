@@ -6,7 +6,7 @@ import {getFlowBorderRadius, MessagePartFlow} from "shared/util/messageFlow";
 import FileDownloadResult from "shared/data/fileDownloadResult";
 import {SnackbarContext} from "shared/components/control/SnackbarProvider";
 import {mimeTypeToPreview} from "shared/util/conversationUtils";
-import {GetAppRounded} from "@mui/icons-material";
+import GetAppRounded from "@mui/icons-material/GetAppRounded";
 import * as ConnectionManager from "shared/connection/connectionManager";
 import {AttachmentRequestErrorCode} from "shared/data/stateCodes";
 import {useUnsubscribeContainer} from "shared/util/hookUtils";
@@ -157,24 +157,21 @@ export default function MessageBubbleDownloadable(props: {
 						<CircularProgress
 							sx={{color: props.flow.color}}
 							size={24}
-							variant={sizeDownloaded === undefined ? "indeterminate" : "determinate"}
-							value={(sizeDownloaded ?? 0) / sizeAvailable * 100} />
+							variant={sizeDownloaded === undefined || sizeAvailable <= 0 ? "indeterminate" : "determinate"}
+							value={sizeAvailable > 0 ? Math.min(100, (sizeDownloaded ?? 0) / sizeAvailable * 100) : undefined} />
 					) : (
 						<GetAppRounded />
 					)}
 				</DownloadableIcon>
 				
 				{/* Attachment description */}
-				<Stack alignItems="start" marginLeft={1.5}>
-					<Typography
-						variant="body2"
-						textAlign="start">
+				<Stack sx={{alignItems: "start", minWidth: 0, marginLeft: 1.5, textAlign: "start"}}>
+					<Typography variant="body2">
 						{nameDisplay}
 					</Typography>
 					<Typography
 						sx={{opacity: 0.8}}
-						variant="body2"
-						textAlign="start">
+						variant="body2">
 						{isDownloading
 							? `${formatFileSize(sizeDownloaded ?? 0)} of ${formatFileSize(sizeAvailable)}`
 							: `${formatFileSize(sizeAvailable)} • Click to download`}

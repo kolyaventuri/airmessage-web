@@ -30,11 +30,11 @@ export default function MessageInput(props: Props) {
 	}, [propsOnMessageChange]);
 	
 	const submitInput = useCallback(() => {
-		propsOnMessageSubmit(propsMessage, propsAttachments);
+		if(propsMessage.trim() || propsAttachments.length) propsOnMessageSubmit(propsMessage, propsAttachments);
 	}, [propsOnMessageSubmit, propsMessage, propsAttachments]);
 	
 	const handleKeyDown = useCallback((event: React.KeyboardEvent<HTMLElement>) => {
-		if(!event.shiftKey && event.key === "Enter") {
+		if(!event.shiftKey && !event.nativeEvent.isComposing && event.key === "Enter") {
 			event.preventDefault();
 			submitInput();
 		}
@@ -63,10 +63,10 @@ export default function MessageInput(props: Props) {
 						},
 						
 						paddingX: "16px",
-						paddingTop: "16px"
+						paddingTop: "16px",
+						gap: 2
 					}}
-					direction="row"
-					gap={2}>
+					direction="row">
 					{props.attachments.map((file) => {
 						const queueData: QueuedAttachmentProps = {
 							file: file.file,
@@ -92,7 +92,8 @@ export default function MessageInput(props: Props) {
 						paddingX: "16px",
 						paddingY: "10px"
 					}}
-					maxRows="5"
+					maxRows={5}
+					slotProps={{input: {"aria-label": "Message"}}}
 					multiline
 					fullWidth
 					autoFocus
@@ -108,6 +109,7 @@ export default function MessageInput(props: Props) {
 						flexShrink: 0,
 						alignSelf: "flex-end"
 					}}
+					aria-label="Send message"
 					size="small"
 					color="primary"
 					disabled={props.message.trim() === "" && props.attachments.length === 0}

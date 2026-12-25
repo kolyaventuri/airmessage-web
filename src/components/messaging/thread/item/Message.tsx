@@ -17,9 +17,9 @@ import {
 	Typography
 } from "@mui/material";
 import {getDeliveryStatusTime, getTimeDivider} from "shared/util/dateUtils";
-import {ErrorRounded} from "@mui/icons-material";
-import {colorFromContact} from "shared/util/avatarUtils";
-import {usePersonData} from "shared/util/hookUtils";
+import ErrorRounded from "@mui/icons-material/ErrorRounded";
+import {colorFromAddress} from "shared/util/avatarUtils";
+import {formatAddress} from "shared/util/conversationUtils";
 import {MessageStatusCode} from "shared/data/stateCodes";
 import MessageBubbleText from "shared/components/messaging/thread/item/bubble/MessageBubbleText";
 import {appleServiceAppleMessage} from "shared/data/appleConstants";
@@ -111,9 +111,6 @@ export default function Message(props: {
 			type: downloadData?.downloadType ?? attachment.type
 		};
 	}, [props.message.attachments, attachmentDataMap]);
-	
-	//Load the message sender person
-	const personData = usePersonData(props.message.sender);
 	
 	//Get the color palette to use for the message
 	let colorPalette: keyof Palette;
@@ -207,32 +204,25 @@ export default function Message(props: {
 			{/* Time divider */}
 			{props.flow.showDivider && (
 				<Typography
-					paddingTop={6}
-					paddingBottom={1}
-					paddingX={1}
-					textAlign="center"
+					sx={{paddingTop: 6, paddingBottom: 1, paddingX: 1, textAlign: "center"}}
 					variant="body2"
 					color="textSecondary">
 					{getTimeDivider(props.message.date)}
 				</Typography>
 			)}
 			
-			{/* Sender name */}
+			{/* Sender address */}
 			{displaySender && (
 				<Typography
-					marginBottom={0.2}
-					marginLeft="40px"
+					sx={{marginBottom: 0.2, marginLeft: "40px", overflowWrap: "anywhere"}}
 					variant="caption"
 					color="textSecondary">
-					{personData?.name ?? props.message.sender}
+					{props.message.sender && formatAddress(props.message.sender)}
 				</Typography>
 			)}
 			
 			{/* Horizontal message split */}
-			<Stack
-				direction="row"
-				alignItems="flex-start"
-				flexShrink={0}>
+			<Stack direction="row" sx={{alignItems: "flex-start", flexShrink: 0}}>
 				{/* User avatar */}
 				<Avatar
 					sx={{
@@ -241,18 +231,14 @@ export default function Message(props: {
 						fontSize: 14
 					}}
 					style={{
-						backgroundColor: colorFromContact(props.message.sender ?? ""),
+						backgroundColor: colorFromAddress(props.message.sender ?? ""),
 						visibility: displayAvatar ? undefined : "hidden"
-					}}
-					src={personData?.avatar} />
+					}} />
 				
 				{/* Message parts */}
 				<Stack
-					sx={{marginLeft: 1}}
-					gap={getBubbleSpacing(false)}
-					flexGrow={1}
 					direction="column"
-					alignItems={isOutgoing ? "end" : "start"}>
+					sx={{marginLeft: 1, minWidth: 0, gap: getBubbleSpacing(false), flexGrow: 1, alignItems: isOutgoing ? "end" : "start"}}>
 					{messagePartsArray}
 				</Stack>
 				
@@ -274,6 +260,7 @@ export default function Message(props: {
 				{props.message.error !== undefined && (
 					<IconButton
 						sx={{margin: "1px"}}
+						aria-label="Show sending error"
 						color="error"
 						size="small"
 						onClick={openDialogError}>
@@ -285,8 +272,7 @@ export default function Message(props: {
 			{/* Message status */}
 			{props.showStatus && (
 				<Typography
-					marginTop={0.5}
-					textAlign="end"
+					sx={{marginTop: 0.5, textAlign: "end"}}
 					variant="caption"
 					color="textSecondary">
 					{getStatusString(props.message)}
@@ -322,7 +308,7 @@ export default function Message(props: {
 			<DialogTitle>Error details</DialogTitle>
 			{props.message.error !== undefined && <React.Fragment>
 				<DialogContent>
-					<DialogContentText fontFamily="monospace">
+					<DialogContentText sx={{fontFamily: "monospace"}}>
 						{props.message.error.detail!}
 					</DialogContentText>
 				</DialogContent>

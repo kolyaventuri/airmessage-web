@@ -2,11 +2,11 @@ import React from "react";
 import {ParticipantAction} from "../../../../data/blocks";
 import {ParticipantActionType} from "../../../../data/stateCodes";
 import ConversationActionLine from "./ConversationActionLine";
-import {usePersonName} from "shared/util/hookUtils";
+import {formatAddress} from "shared/util/conversationUtils";
 
 export default function ConversationActionParticipant(props: {action: ParticipantAction}) {
-	const userName = usePersonName(props.action.user);
-	const targetName = usePersonName(props.action.target);
+	const userName = props.action.user && formatAddress(props.action.user);
+	const targetName = props.action.target && formatAddress(props.action.target);
 	
 	return (
 		<ConversationActionLine>

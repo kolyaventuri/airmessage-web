@@ -1,44 +1,21 @@
 {
 	"compilerOptions": {
-		"baseUrl": ".",
-		"outDir": "dist",
-		"target": "ES2021",
-		"lib": [
-			"es5",
-			"es6",
-			"es2017",
-			"es2018",
-			"es2019",
-			"es2020",
-			"es2021",
-			"dom",
-			"dom.iterable"
-		],
-		"skipLibCheck": true,
-		"esModuleInterop": true,
-		"allowSyntheticDefaultImports": true,
-		"strict": true,
-		"forceConsistentCasingInFileNames": true,
-		"moduleResolution": "node",
-		"resolveJsonModule": true,
-		"isolatedModules": false,
-		"noImplicitThis": true,
-		"noImplicitAny": true,
-		"strictNullChecks": true,
-		"jsx": "react",
-		"noFallthroughCasesInSwitch": true,
+		"target": "ES2022",
+		"lib": ["ES2022", "DOM", "DOM.Iterable"],
+		"module": "ESNext",
+		"moduleResolution": "Bundler",
+		"allowImportingTsExtensions": true,
+		"types": ["vite/client", "node"],
 		"paths": {
-			"shared/*": ["./src/*"],
-			"platform-components/*": ["./browser/*"]
+			"shared/*": ["./src/*"]
 		},
-		"sourceMap": true,
-		"inlineSources": true
+		"jsx": "react-jsx",
+		"strict": true,
+		"noEmit": true,
+		"isolatedModules": true,
+		"skipLibCheck": true,
+		"forceConsistentCasingInFileNames": true,
+		"noFallthroughCasesInSwitch": true
 	},
-	"include": [
-		"src",
-		"browser",
-		"windows/web",
-		"index.d.ts",
-		"window.ts"
-	]
+	"include": ["src", "bridge", "test", "vite.config.ts", "index.d.ts"]
 }

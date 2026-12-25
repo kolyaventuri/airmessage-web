@@ -36,11 +36,13 @@ export default function MessageBubbleText(props: {
 			tapbacks={props.tapbacks}
 			maxWidth="60%">
 			<MessageBubbleTypography
-				color={props.flow.color}
-				bgcolor={props.flow.backgroundColor}
-				borderRadius={getFlowBorderRadius(props.flow)}
+				sx={{
+					color: props.flow.color,
+					bgcolor: props.flow.backgroundColor,
+					borderRadius: getFlowBorderRadius(props.flow)
+				}}
 				variant="body2">
-				<Linkify options={{target: "_blank"}}>{props.text}</Linkify>
+				<Linkify options={{target: "_blank", rel: "noopener noreferrer"}}>{props.text}</Linkify>
 			</MessageBubbleTypography>
 		</MessageBubbleWrapper>
 	);

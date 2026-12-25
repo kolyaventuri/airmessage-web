@@ -1,44 +1,38 @@
 .container {
 	height: 100%;
-
-	display: flex;
-	justify-content: center;
-	align-items: center;
+	display: grid;
+	place-items: center;
+	overflow-y: auto;
+	padding: 24px;
 }
 
 .main {
-	margin: 16px;
-	max-width: 1000px;
-
 	display: flex;
-	flex-direction: row;
+	gap: 20px;
 	align-items: flex-start;
-	justify-content: center;
+	max-width: 540px;
 }
 
 .split {
 	display: flex;
 	flex-direction: column;
-
-	margin-inline-start: 16px;
+	min-width: 0;
 }
 
 .icon {
-	width: 64px !important;
-	height: 64px !important;
+	width: 48px !important;
+	height: 48px !important;
 }
 
 .buttonRow {
 	display: flex;
-	flex-direction: row;
-
+	gap: 12px;
+	justify-content: flex-end;
 	margin-top: 12px;
 }
 
-.buttonRowReverse {
-	flex-direction: row-reverse;
-}
-
-.buttonRow > button:not(:first-child) {
-	margin-left: 16px;
+@media (max-width: 540px) {
+	.main {
+		flex-direction: column;
+	}
 }

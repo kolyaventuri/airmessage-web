@@ -13,11 +13,12 @@ export default function QueuedAttachment(props: {children: React.ReactNode, queu
 			<Box sx={{
 				width: 64,
 				height: 64,
+				flexShrink: 0,
 				position: "relative"
 			}}>
 				{props.children}
 				
-				<IconButton sx={{
+				<IconButton aria-label={`Remove ${props.queueData.file.name}`} sx={{
 					position: "absolute",
 					top: 0,
 					right: 0,

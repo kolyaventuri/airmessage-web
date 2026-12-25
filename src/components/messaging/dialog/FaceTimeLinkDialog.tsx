@@ -19,7 +19,7 @@ export default function FaceTimeLinkDialog(props: {
 			onClose={props.onDismiss}>
 			<DialogTitle>FaceTime link</DialogTitle>
 			<DialogContent>
-				<DialogContentText>
+				<DialogContentText sx={{overflowWrap: "anywhere"}}>
 					{props.link}
 				</DialogContentText>
 			</DialogContent>

@@ -10,9 +10,11 @@ export default function CallNotificationOutgoing(props: {
 		<Paper sx={{
 			padding: 2,
 			width: 400,
+			maxWidth: "calc(100vw - 16px)",
+			overflowWrap: "anywhere",
 			boxSizing: "border-box"
 		}} elevation={3}>
-			<Stack direction="column" alignItems="stretch" spacing={2}>
+			<Stack direction="column" sx={{alignItems: "stretch"}} spacing={2}>
 				<Typography>Calling {props.callee} on FaceTime&#8230;</Typography>
 				<Stack direction="row" spacing={2}>
 					<Button sx={{flexBasis: 0, flexGrow: 1}} variant="contained" color="error" disabled={props.loading} onClick={props.onCancel}>Cancel</Button>

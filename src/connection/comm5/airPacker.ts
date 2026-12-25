@@ -1,85 +1,86 @@
-import ByteBuffer from "bytebuffer";
-
-const bufferSize = 4 * 1024 * 1024; //4 MiB
-
-type Payload = ArrayBuffer | Uint8Array;
+import {maxPacketAllocation} from "../direct/framing";
 
 const textEncoder = new TextEncoder();
 
+type Payload = ArrayBuffer | Uint8Array;
+
+// Each message has its own buffer. A handshake can wait for Web Crypto while
+// control packets are being written on the same connection.
 export default class AirPacker {
-	private static readonly instance = new AirPacker(ByteBuffer.allocate(bufferSize));
-	
-	public static get(): AirPacker {
-		return this.instance;
+	private view: DataView<ArrayBuffer>;
+	private offset = 0;
+
+	constructor(capacity = 128) {
+		this.view = new DataView(new ArrayBuffer(capacity));
 	}
-	
-	public static initialize(bufferSize: number) {
-		return new AirPacker(ByteBuffer.allocate(bufferSize));
+
+	private reserve(size: number) {
+		const end = this.offset + size;
+		if(end >= maxPacketAllocation) throw new RangeError("AirMessage packet too large");
+		if(end > this.view.byteLength) {
+			const capacity = Math.min(maxPacketAllocation, Math.max(this.view.byteLength * 2, end));
+			const result = new Uint8Array(capacity);
+			result.set(new Uint8Array(this.view.buffer, 0, this.offset));
+			this.view = new DataView(result.buffer);
+		}
 	}
-	
-	private constructor(private readonly buffer: ByteBuffer) {
-	
-	}
-	
+
 	packBoolean(value: boolean) {
-		this.buffer.writeByte(value ? 1 : 0);
+		this.reserve(1);
+		this.view.setUint8(this.offset++, Number(value));
 	}
-	
+
 	packShort(value: number) {
-		this.buffer.writeShort(value);
+		this.reserve(2);
+		this.view.setInt16(this.offset, value);
+		this.offset += 2;
 	}
-	
+
 	packInt(value: number) {
-		this.buffer.writeInt(value);
+		this.reserve(4);
+		this.view.setInt32(this.offset, value);
+		this.offset += 4;
 	}
-	//packInt alias
-	packArrayHeader: (value: number) => void = this.packInt;
-	
+
+	packArrayHeader(value: number) {
+		this.packInt(value);
+	}
+
 	packLong(value: number) {
-		this.buffer.writeLong(value);
+		if(!Number.isSafeInteger(value)) throw new RangeError("Invalid AirMessage integer");
+		this.reserve(8);
+		this.view.setBigInt64(this.offset, BigInt(value));
+		this.offset += 8;
 	}
-	
-	packDouble(value: number) {
-		this.buffer.writeDouble(value);
-	}
-	
+
 	packString(value: string) {
 		this.packPayload(textEncoder.encode(value));
 	}
-	
+
 	packNullableString(value: string | null) {
-		if(value) {
-			this.packBoolean(true);
-			this.packString(value);
-		} else {
-			this.packBoolean(false);
-		}
+		this.packBoolean(value !== null);
+		if(value !== null) this.packString(value);
 	}
-	
+
 	packStringArray(value: string[]) {
 		this.packArrayHeader(value.length);
 		for(const entry of value) this.packString(entry);
 	}
-	
+
 	packPayload(value: Payload) {
 		this.packInt(value.byteLength);
-		this.buffer.append(value);
+		this.reserve(value.byteLength);
+		const bytes = value instanceof Uint8Array ? value : new Uint8Array(value);
+		new Uint8Array(this.view.buffer, this.offset, bytes.byteLength).set(bytes);
+		this.offset += bytes.byteLength;
 	}
-	
+
 	packNullablePayload(value: Payload | null) {
-		if(value) {
-			this.packBoolean(true);
-			this.packPayload(value);
-		} else {
-			this.packBoolean(false);
-		}
+		this.packBoolean(value !== null);
+		if(value !== null) this.packPayload(value);
 	}
-	
+
 	toArrayBuffer(): ArrayBuffer {
-		return this.buffer.buffer.slice(0, this.buffer.offset);
-	}
-	
-	reset() {
-		this.buffer.reset();
+		return this.view.buffer.slice(0, this.offset);
 	}
 }

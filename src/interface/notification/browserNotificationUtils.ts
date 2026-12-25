@@ -6,8 +6,17 @@ import {
 import EventEmitter from "shared/util/eventEmitter";
 import {LinkedConversation, MessageItem} from "shared/data/blocks";
 import {playSoundNotification} from "shared/util/soundUtils";
-import {PeopleState} from "shared/state/peopleState";
-import {getMemberTitleSync} from "shared/util/conversationUtils";
+import {getConversationTitle} from "shared/util/conversationUtils";
+
+function createNotification(title: string, options: NotificationOptions): Notification | undefined {
+	if(typeof Notification === "undefined" || Notification.permission !== "granted") return;
+	try {
+		return new Notification(title, options);
+	} catch {
+		//Some mobile browsers only support service worker notifications.
+		return undefined;
+	}
+}
 
 export default class BrowserNotificationUtils extends NotificationUtils {
 	private readonly messageNotificationBacklog = new Map<string, [Notification, number]>();
@@ -16,21 +25,23 @@ export default class BrowserNotificationUtils extends NotificationUtils {
 	private currentCallerNotification: Notification | undefined = undefined;
 	private readonly callerNotificationActionEmitter = new EventEmitter<CallerNotificationAction>();
 	
-	initialize(): void {
-		//Requesting permission to send notifications
-		if(Notification.permission === "default") {
-			setTimeout(() => Notification.requestPermission(), 1000);
-		}
+	canRequestPermission(): boolean {
+		return typeof Notification !== "undefined" && Notification.permission === "default" &&
+			typeof Notification.requestPermission === "function";
+	}
+
+	async requestPermission(): Promise<NotificationPermission> {
+		return this.canRequestPermission() ? Notification.requestPermission() : "denied";
 	}
 	
 	private notificationSoundPlayed = false;
-	showMessageNotifications(conversation: LinkedConversation, messages: MessageItem[], peopleState: PeopleState) {
+	showMessageNotifications(conversation: LinkedConversation, messages: MessageItem[]) {
 		//Ignoring if the app isn't allowed to send notifications,
 		//or if there aren't any messages to notify
-		if(Notification.permission !== "granted" || messages.length === 0) return;
+		if(typeof Notification === "undefined" || Notification.permission !== "granted" || !messages.length) return;
 		
 		//Getting the conversation title to display in the notification
-		const title = conversation.name ?? getMemberTitleSync(conversation.members, peopleState);
+		const title = getConversationTitle(conversation);
 		
 		//Getting the notification information
 		const itemCount = messages.length;
@@ -51,10 +62,11 @@ export default class BrowserNotificationUtils extends NotificationUtils {
 		else displayTitle = `${title} • ${finalItemCount} new`;
 		
 		//Creating the notification
-		const notification = new Notification(displayTitle, {
+		const notification = createNotification(displayTitle, {
 			body: getMessageDescription(messages[messages.length - 1]),
 			tag: chatGUID
 		});
+		if(!notification) return;
 		
 		//Notify listeners when the notification is clicked
 		notification.onclick = () => {
@@ -63,7 +75,11 @@ export default class BrowserNotificationUtils extends NotificationUtils {
 		};
 		
 		//Remove the notification from the backlog when the notification is closed
-		notification.onclose = () => this.messageNotificationBacklog.delete(chatGUID);
+		notification.onclose = () => {
+			if(this.messageNotificationBacklog.get(chatGUID)?.[0] === notification) {
+				this.messageNotificationBacklog.delete(chatGUID);
+			}
+		};
 		
 		//Updating the backlog
 		this.messageNotificationBacklog.set(chatGUID, [notification, finalItemCount]);
@@ -89,18 +105,26 @@ export default class BrowserNotificationUtils extends NotificationUtils {
 	getMessageActionEmitter() {
 		return this.messageNotificationClickEmitter;
 	}
+
+	dismissAll() {
+		for(const id of this.messageNotificationBacklog.keys()) this.dismissMessageNotifications(id);
+		this.updateCallerNotification(undefined);
+	}
 	
 	updateCallerNotification(caller: string | undefined): void {
 		if(caller !== undefined) {
-			const notification = new Notification(caller, {
+			const notification = createNotification(caller, {
 				body: "FaceTime",
 				tag: "facetime",
 				requireInteraction: true
 			});
+			if(!notification) return;
 			
 			//Focus the window when the user selects the notification
 			notification.onclick = () => window.focus();
-			notification.onclose = () => this.currentCallerNotification = undefined;
+			notification.onclose = () => {
+				if(this.currentCallerNotification === notification) this.currentCallerNotification = undefined;
+			};
 			this.currentCallerNotification = notification;
 		} else {
 			//Dismiss the notification

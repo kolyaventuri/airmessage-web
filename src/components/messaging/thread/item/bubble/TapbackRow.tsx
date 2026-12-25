@@ -26,10 +26,10 @@ export default function TapbackRow(props: {
 				zIndex: 1,
 				position: "absolute",
 				bottom: -12,
-				right: 0
+				right: 0,
+				gap: 0.5
 			}}
-			direction="row"
-			gap={0.5}>
+			direction="row">
 			{Array.from(tapbackCounts.entries()).map(([tapbackType, count]) => (
 				<TapbackChip key={tapbackType} type={tapbackType} count={count} />
 			))}

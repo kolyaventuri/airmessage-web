@@ -25,24 +25,12 @@ export enum TapbackType {
 }
 
 export enum ConnectionErrorCode {
-	//Standard error codes
 	Connection,
-	Internet,
 	InternalError,
-	ExternalError,
-	
-	//Shared proxy error codes
 	BadRequest,
 	ClientOutdated,
 	ServerOutdated,
-	Unauthorized,
-	
-	//Connect proxy error codes
-	ConnectNoGroup,
-	ConnectNoCapacity,
-	ConnectAccountValidation,
-	ConnectNoActivation,
-	ConnectOtherLocation
+	Unauthorized
 }
 
 export enum MessageStatusCode {
@@ -103,16 +91,6 @@ export enum CreateChatErrorCode {
 	Unauthorized, //System rejected request
 	NotSupported, //Operation not supported by the server
 	UnknownExternal //Unknown error code received
-}
-
-export enum RemoteUpdateErrorCode {
-	Unknown, //Unknown error
-	Mismatch, //Client and server update information mismatch
-	Download, //Server failed to download update
-	BadPackage, //Server update validation failed
-	Internal, //Internal error
-	ReadOnlyVolume, //App bundle is not writable
-	Timeout //Request timed out
 }
 
 export enum FaceTimeLinkErrorCode {

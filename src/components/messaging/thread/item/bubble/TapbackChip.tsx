@@ -50,11 +50,11 @@ export default function TapbackChip(props: {
 				borderRadius: 4,
 				borderWidth: 2,
 				backgroundColor: "messageIncoming.main",
-				borderColor: "background.default"
+				borderColor: "background.default",
+				alignItems: "center",
+				justifyContent: "center"
 			}}
-			direction="row"
-			alignItems="center"
-			justifyContent="center">
+			direction="row">
 			<Icon
 				sx={{
 					color: (theme: Theme) => theme.palette.text.secondary,

@@ -163,7 +163,8 @@ export default class MessageList extends React.Component<Props, State> {
 	};
 	
 	private scrollToBottom(disableAnimation: boolean = false): void {
-		this.setScroll(this.scrollRef.current!.scrollHeight, disableAnimation);
+		const element = this.scrollRef.current;
+		if(element) this.setScroll(element.scrollHeight, disableAnimation);
 	}
 	
 	private setScroll(scrollTop: number, disableAnimation: boolean = false) {

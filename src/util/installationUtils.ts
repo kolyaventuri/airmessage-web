@@ -1,25 +1,14 @@
-import {v4 as uuidv4} from "uuid";
+const installationKey = "installationID";
+let installationID: string | undefined;
 
-export enum StorageKey {
-	InstallationID = "installationID"
-}
-
-/**
- * Gets the installation ID of this instance
- */
+/** Keep a stable client identifier, even if storage is limited to this page. */
 export function getInstallationID(): string {
-	const installationID = localStorage.getItem(StorageKey.InstallationID);
-	//Just return the installation ID value if we already have one
-	if(installationID) {
-		return installationID;
-	} else {
-		//Generating a new installation ID
-		const installationID = uuidv4();
-		
-		//Saving the installation ID to local storage
-		localStorage.setItem(StorageKey.InstallationID, installationID);
-		
-		//Returning the installation ID
-		return installationID;
+	if(installationID) return installationID;
+	try {
+		installationID = localStorage.getItem(installationKey) || crypto.randomUUID();
+		localStorage.setItem(installationKey, installationID);
+	} catch {
+		installationID ??= crypto.randomUUID();
 	}
+	return installationID;
 }

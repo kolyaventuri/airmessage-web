@@ -1,10 +1,10 @@
 import React from "react";
 import {ChatRenameAction} from "../../../../data/blocks";
 import ConversationActionLine from "./ConversationActionLine";
-import {usePersonName} from "shared/util/hookUtils";
+import {formatAddress} from "shared/util/conversationUtils";
 
 export default function ConversationActionRename(props: {action: ChatRenameAction}) {
-	const userName = usePersonName(props.action.user);
+	const userName = props.action.user && formatAddress(props.action.user);
 	
 	return (
 		<ConversationActionLine>

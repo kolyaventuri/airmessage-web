@@ -13,11 +13,12 @@ import {createTheme, useTheme} from "@mui/material/styles";
 import CallNotificationIncoming from "shared/components/calling/CallNotificationIncoming";
 import CallNotificationOutgoing from "shared/components/calling/CallNotificationOutgoing";
 import * as ConnectionManager from "shared/connection/connectionManager";
-import {getMemberTitleSync} from "shared/util/conversationUtils";
+import {formatAddress} from "shared/util/conversationUtils";
+import {buildListString} from "shared/util/languageUtils";
 import CallEvent from "shared/data/callEvent";
 import {SnackbarContext} from "shared/components/control/SnackbarProvider";
 import {getNotificationUtils} from "shared/interface/notification/notificationUtils";
-import {PeopleContext} from "shared/state/peopleState";
+import {isFaceTimeLink} from "./faceTimeLink";
 
 export default function CallOverlay() {
 	const displaySnackbar = useContext(SnackbarContext);
@@ -39,14 +40,17 @@ export default function CallOverlay() {
 	//Subscribe to incoming caller updates
 	const [incomingCaller, setIncomingCaller] = useState<string | undefined>(undefined);
 	useEffect(() => {
-		ConnectionManager.incomingCallerEmitter.subscribe((caller) => {
+		const unsubscribe = ConnectionManager.incomingCallerEmitter.subscribe((caller) => {
 			//Update the caller state
 			setIncomingCaller(caller);
 			
 			//Display a notification
-			getNotificationUtils().updateCallerNotification(caller);
+			getNotificationUtils().updateCallerNotification(caller && formatAddress(caller));
 		});
-		return () => ConnectionManager.incomingCallerEmitter.unsubscribe(setIncomingCaller);
+		return () => {
+			unsubscribe();
+			getNotificationUtils().updateCallerNotification(undefined);
+		};
 	}, [setIncomingCaller]);
 	
 	//Subscribe to outgoing callee updates
@@ -55,15 +59,6 @@ export default function CallOverlay() {
 		ConnectionManager.outgoingCalleeEmitter.subscribe(setOutgoingCallee);
 		return () => ConnectionManager.outgoingCalleeEmitter.unsubscribe(setOutgoingCallee);
 	}, [setOutgoingCallee]);
-	
-	const peopleState = useContext(PeopleContext);
-	const outgoingCalleeReadable = useMemo<string>(() => {
-		if(outgoingCallee === undefined) {
-			return "";
-		} else {
-			return getMemberTitleSync(outgoingCallee, peopleState);
-		}
-	}, [outgoingCallee, peopleState]);
 	
 	//Set to true between the time that we have responded to an incoming call, and the server has yet to answer our message
 	const [incomingCallLoading, setIncomingCallLoading] = useState(false);
@@ -101,8 +96,11 @@ export default function CallOverlay() {
 			switch(event.type) {
 				case "outgoingAccepted":
 				case "incomingHandled":
-					//Open the FaceTime link in a new tab
-					window.open(event.faceTimeLink, "_blank");
+					if(isFaceTimeLink(event.faceTimeLink)) {
+						window.open(event.faceTimeLink, "_blank", "noopener,noreferrer");
+					} else {
+						displaySnackbar({message: "The server returned an invalid FaceTime link."});
+					}
 					break;
 				case "outgoingError":
 				case "incomingHandleError":
@@ -133,7 +131,7 @@ export default function CallOverlay() {
 			}} spacing={1}>
 				{incomingCaller !== undefined && (
 					<CallNotificationIncoming
-						caller={incomingCaller}
+						caller={formatAddress(incomingCaller)}
 						onDecline={declineIncomingCall}
 						onAccept={acceptIncomingCall}
 						loading={incomingCallLoading} />
@@ -141,7 +139,7 @@ export default function CallOverlay() {
 				
 				{outgoingCallee !== undefined && (
 					<CallNotificationOutgoing
-						callee={outgoingCalleeReadable}
+						callee={buildListString(outgoingCallee.map(formatAddress))}
 						onCancel={cancelOutgoingCall}
 						loading={outgoingCallLoading} />
 				)}

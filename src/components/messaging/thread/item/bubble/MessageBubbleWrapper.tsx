@@ -1,6 +1,6 @@
 import React, {CSSProperties, useEffect, useState} from "react";
 import {StickerItem, TapbackItem} from "shared/data/blocks";
-import {Box, BoxProps, Fade, styled} from "@mui/material";
+import {Box, BoxProps, styled} from "@mui/material";
 import TapbackRow from "shared/components/messaging/thread/item/bubble/TapbackRow";
 import StickerStack from "./StickerStack";
 import {getFlowOpacity, MessagePartFlow} from "shared/util/messageFlow";
@@ -27,7 +27,7 @@ export default function MessageBubbleWrapper(props: {
 	
 	return (
 		<BoxWrapper
-			maxWidth={props.maxWidth}
+			sx={{maxWidth: props.maxWidth}}
 			style={{opacity: getFlowOpacity(props.flow)}}
 			amTapbackPadding={props.tapbacks.length > 0}
 			onMouseEnter={() => setPeeking(true)}

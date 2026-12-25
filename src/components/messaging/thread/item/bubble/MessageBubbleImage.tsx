@@ -6,7 +6,8 @@ import {getFlowBorderRadius, MessagePartFlow} from "shared/util/messageFlow";
 import {useBlobURL} from "shared/util/hookUtils";
 import {createTheme, Theme, ThemeProvider} from "@mui/material/styles";
 import {downloadURL} from "shared/util/browserUtils";
-import {ArrowBack, SaveAlt} from "@mui/icons-material";
+import ArrowBack from "@mui/icons-material/ArrowBack";
+import SaveAlt from "@mui/icons-material/SaveAlt";
 
 const ImagePreview = styled("img")(({theme}) => ({
 	backgroundColor: theme.palette.background.sidebar,
@@ -63,38 +64,35 @@ export default function MessageBubbleImage(props: {
 				open={previewOpen}
 				onClick={() => setPreviewOpen(false)}>
 				<Toolbar sx={{flexShrink: 0}}>
-					<IconButton edge="start">
+					<IconButton edge="start" aria-label="Close preview">
 						<ArrowBack />
 					</IconButton>
 					
 					<Typography
-						flexGrow={1}
+						sx={{flexGrow: 1, minWidth: 0}}
+						noWrap
 						variant="h6"
 						color="textPrimary">
 						{props.name}
 					</Typography>
 					
 					<Tooltip title="Save">
-						<IconButton onClick={downloadAttachmentFile}>
+						<IconButton aria-label="Save image" onClick={downloadAttachmentFile}>
 							<SaveAlt />
 						</IconButton>
 					</Tooltip>
 				</Toolbar>
 				
-				<Box
-					flexGrow={1}
-					paddingLeft={8}
-					paddingRight={8}
-					paddingBottom={8}>
+				<Box sx={{flexGrow: 1, paddingX: {xs: 1, sm: 8}, paddingBottom: {xs: 1, sm: 8}}}>
 					<Box
 						sx={{
 							width: "100%",
 							height: "100%",
-							backgroundImage: `url("${imageURL}")`,
+							backgroundImage: imageURL ? `url("${imageURL}")` : undefined,
 							backgroundPosition: "center",
 							backgroundRepeat: "no-repeat",
 							backgroundSize: "contain"
-					}} />
+						}} />
 				</Box>
 			</Backdrop>
 		</ThemeProvider>
@@ -103,14 +101,14 @@ export default function MessageBubbleImage(props: {
 			flow={props.flow}
 			stickers={props.stickers}
 			tapbacks={props.tapbacks}
-			maxWidth={400}>
+			maxWidth="min(100%, 400px)">
 			<ButtonBase
 				style={{borderRadius}}
 				onClick={() => setPreviewOpen(true)}>
 				<ImagePreview
 					style={{borderRadius}}
 					src={imageURL}
-					alt="" />
+					alt={props.name} />
 			</ButtonBase>
 		</MessageBubbleWrapper>
 	</>);

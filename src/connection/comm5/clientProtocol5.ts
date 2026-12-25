@@ -1,7 +1,6 @@
-import ProtocolManager from "./protocolManager";
+import type ClientComm5 from "./clientComm5";
 import AirUnpacker from "./airUnpacker";
-import {UAParser} from "ua-parser-js";
-import pako from "pako";
+import {deflate, inflate} from "pako";
 import {getInstallationID} from "../../util/installationUtils";
 import AirPacker from "./airPacker";
 import {
@@ -29,13 +28,11 @@ import {
 	MessageModifierType,
 	MessageStatusCode,
 	ParticipantActionType,
-	RemoteUpdateErrorCode,
 	TapbackType
 } from "../../data/stateCodes";
 import SparkMD5 from "spark-md5";
 import {InflatorAccumulator} from "../transferAccumulator";
 import {encryptData, isCryptoPasswordAvailable} from "shared/util/encryptionUtils";
-import ServerUpdateData from "shared/data/serverUpdateData";
 import {generateConversationLocalID} from "shared/util/conversationUtils";
 import ConversationTarget from "shared/data/conversationTarget";
 import {arrayBufferToHex} from "shared/util/encodingUtils";
@@ -52,9 +49,6 @@ const nhtAuthentication = 101;
 const nhtMessageUpdate = 200;
 const nhtTimeRetrieval = 201;
 const nhtIDRetrieval = 202;
-const nhtMassRetrieval = 203;
-const nhtMassRetrievalFile = 204;
-const nhtMassRetrievalFinish = 205;
 const nhtConversationUpdate = 206;
 const nhtModifierUpdate = 207;
 const nhtAttachmentReq = 208;
@@ -71,10 +65,6 @@ const nhtSendTextNew = 402;
 const nhtSendFileExisting = 403;
 const nhtSendFileNew = 404;
 const nhtCreateChat = 405;
-
-const nhtSoftwareUpdateListing = 500;
-const nhtSoftwareUpdateInstall = 501;
-const nhtSoftwareUpdateError = 502;
 
 const nhtFaceTimeCreateLink = 600; //Create a new FaceTime link
 const nhtFaceTimeOutgoingInitiate = 601; //Initiate a new FaceTime call
@@ -130,13 +120,6 @@ enum NRCCreateChatResult {
 	NotSupported = 4 //Operation not supported by the server
 }
 
-enum NRCUpdateError {
-	Download = 0, //Failed to download update
-	BadPackage = 1, //Failed to validate update package
-	Internal = 2, //Internal update error
-	ReadOnlyVolume = 3 //App bundle is not writable
-}
-
 enum NRCFaceTimeCallInitiate {
 	OK = 0, //Call initiated
 	BadMembers = 1, //Members are not available on FaceTime
@@ -168,53 +151,56 @@ enum NSTGroupActionType {
 	Leave = 2
 }
 
-type AMBrowser = "chrome" | "safari" | "firefox" | "edge" | "browser";
+export default class ClientProtocol5 {
+	private authenticated = false;
 
-export default class ClientProtocol5 extends ProtocolManager {
+	constructor(private readonly communicationsManager: ClientComm5, readonly subVersion: 4 | 5) {}
+
+	private get dataProxy() {
+		return this.communicationsManager.dataProxy;
+	}
+
 	processData(data: ArrayBuffer, wasEncrypted: boolean): void {
 		//Notifying the communications manager of a new incoming message
 		this.communicationsManager.listener?.onPacket();
-		
+
 		try {
 			//Unpacking the message
 			const unpacker = new AirUnpacker(data);
 			const messageType = unpacker.unpackInt();
-			
+
 			//Processing the message data
-			if(wasEncrypted) {
+			if(wasEncrypted && this.authenticated) {
 				this.processDataSecure(messageType, unpacker);
 			} else {
-				this.processDataInsecure(messageType, unpacker);
+				this.processControlPacket(messageType, unpacker, wasEncrypted);
 			}
 		} catch(error) {
 			console.warn(error);
 		}
 	}
-	
-	private processDataInsecure(messageType: number, unpacker: AirUnpacker) {
+
+	private processControlPacket(messageType: number, unpacker: AirUnpacker, secure: boolean) {
 		switch(messageType) {
 			case nhtClose:
 				this.communicationsManager.disconnect(ConnectionErrorCode.Connection);
 				break;
 			case nhtPing: {
 				//Replying with a pong
-				const packer = AirPacker.get();
-				try {
-					packer.packInt(nhtPong);
-					this.dataProxy.send(packer.toArrayBuffer(), false);
-				} finally {
-					packer.reset();
-				}
-			
+				const packer = new AirPacker();
+				packer.packInt(nhtPong);
+				this.dataProxy.send(packer.toArrayBuffer(), false);
+
 				break;
 			}
 			case nhtAuthentication:
-				this.handleMessageAuthentication(unpacker);
+				if(!this.authenticated) this.handleMessageAuthentication(unpacker, secure);
 				break;
 		}
 	}
-	
+
 	private processDataSecure(messageType: number, unpacker: AirUnpacker) {
+		if(this.subVersion === 4 && messageType >= nhtFaceTimeCreateLink) return;
 		switch(messageType) {
 			case nhtMessageUpdate:
 			case nhtTimeRetrieval:
@@ -250,15 +236,6 @@ export default class ClientProtocol5 extends ProtocolManager {
 			case nhtCreateChat:
 				this.handleMessageCreateChat(unpacker);
 				break;
-			case nhtSoftwareUpdateListing:
-				this.handleMessageSoftwareUpdateListing(unpacker);
-				break;
-			case nhtSoftwareUpdateInstall:
-				this.handleMessageSoftwareUpdateInstall(unpacker);
-				break;
-			case nhtSoftwareUpdateError:
-				this.handleMessageSoftwareUpdateError(unpacker);
-				break;
 			case nhtFaceTimeCreateLink:
 				this.handleMessageFaceTimeCreateLink(unpacker);
 				break;
@@ -275,18 +252,15 @@ export default class ClientProtocol5 extends ProtocolManager {
 				this.handleMessageFaceTimeIncomingHandle(unpacker);
 				break;
 			default:
-				this.processDataInsecure(messageType, unpacker);
+				this.processControlPacket(messageType, unpacker, true);
 				break;
 		}
 	}
-	
-	private handleMessageAuthentication(unpacker: AirUnpacker) {
-		//Stopping the timeout timer
-		this.communicationsManager.stopTimeoutTimer();
-		
+
+	private handleMessageAuthentication(unpacker: AirUnpacker, secure: boolean) {
 		//Reading the result code
 		const resultCode = unpacker.unpackInt();
-		
+
 		//Disconnecting if the authentication didn't go through
 		if(resultCode !== NRCAuthenticationResult.OK) {
 			switch(resultCode) {
@@ -300,37 +274,48 @@ export default class ClientProtocol5 extends ProtocolManager {
 					this.communicationsManager.disconnect(ConnectionErrorCode.Connection);
 					break;
 			}
-			
+
 			return;
 		}
-		
+
+		// Password-protected servers send rejection codes in cleartext, but
+		// their successful authentication response must be encrypted.
+		if(!secure) {
+			this.communicationsManager.disconnect(ConnectionErrorCode.BadRequest);
+			return;
+		}
+
 		//Reading the server's information
-		const installationID = unpacker.unpackString();
-		const deviceName = unpacker.unpackString();
-		const systemVersion = unpacker.unpackString();
-		const softwareVersion = unpacker.unpackString();
-		/*const userName = */unpacker.unpackString(); //Can't use, discard
-		const supportsFaceTime = unpacker.unpackBoolean();
-		
+		unpacker.unpackString(); // Installation ID
+		unpacker.unpackString(); // Device name
+		unpacker.unpackString(); // System version
+		unpacker.unpackString(); // Software version
+		let supportsFaceTime = false;
+		if(this.subVersion === 5) {
+			unpacker.unpackString(); // Server user name
+			supportsFaceTime = unpacker.unpackBoolean();
+		}
+		this.authenticated = true;
+
 		//Notifying the communications manager
-		this.communicationsManager.onHandshake(installationID, deviceName, systemVersion, softwareVersion, supportsFaceTime);
+		this.communicationsManager.onHandshake(supportsFaceTime);
 	}
-	
+
 	private handleMessageUpdate(unpacker: AirUnpacker) {
 		const messages = unpackArray(unpacker, unpackConversationItem).reverse();
 		this.communicationsManager.listener?.onMessageUpdate(messages);
 	}
-	
+
 	private handleConversationUpdate(unpacker: AirUnpacker) {
 		const conversations = unpackArray(unpacker, unpackRequestedConversation);
 		this.communicationsManager.listener?.onConversationUpdate(conversations);
 	}
-	
+
 	private handleModifierUpdate(unpacker: AirUnpacker) {
 		const modifiers = unpackArray(unpacker, unpackModifier);
 		this.communicationsManager.listener?.onModifierUpdate(modifiers);
 	}
-	
+
 	private handleMessageAttachmentRequest(unpacker: AirUnpacker) {
 		//Reading the response data
 		const requestID = unpacker.unpackShort();
@@ -344,130 +329,97 @@ export default class ClientProtocol5 extends ProtocolManager {
 			fileLength = unpacker.unpackLong();
 		}
 		const isLast = unpacker.unpackBoolean();
-		
+
 		const fileData = unpacker.unpackPayload();
-		
-		if(requestIndex === 0) this.communicationsManager.listener?.onFileRequestStart(requestID, downloadFileName, downloadFileType, fileLength!, new InflatorAccumulator());
-		this.communicationsManager.listener?.onFileRequestData(requestID, fileData);
-		if(isLast) this.communicationsManager.listener?.onFileRequestComplete(requestID);
+
+		const listener = this.communicationsManager.listener;
+		try {
+			if(fileLength !== undefined) {
+				listener?.onFileRequestStart(requestID, downloadFileName, downloadFileType, fileLength, new InflatorAccumulator(fileLength));
+			}
+			listener?.onFileRequestData(requestID, fileData);
+			if(isLast) listener?.onFileRequestComplete(requestID);
+		} catch {
+			listener?.onFileRequestFail(requestID, AttachmentRequestErrorCode.BadResponse);
+		}
 	}
-	
+
 	private handleMessageAttachmentRequestConfirm(unpacker: AirUnpacker) {
 		//Reading the response data
 		//const requestID = unpacker.unpackShort();
 	}
-	
+
 	private handleMessageAttachmentRequestFail(unpacker: AirUnpacker) {
 		//Reading the response data
 		const requestID = unpacker.unpackShort();
 		const errorCode = mapAttachmentErrorCode(unpacker.unpackInt());
-		
+
 		//Notifying the communications manager
 		this.communicationsManager.listener?.onFileRequestFail(requestID, errorCode);
 	}
-	
+
 	private handleMessageIDUpdate(unpacker: AirUnpacker) {
 		const messageID = unpacker.unpackLong();
-		
+
 		//Notifying the communications manager
 		this.communicationsManager.listener?.onIDUpdate(messageID);
 	}
-	
+
 	private handleMessageLiteConversationRetrieval(unpacker: AirUnpacker) {
 		const conversations = unpackArray(unpacker, unpackPreviewConversation);
-		
+
 		this.communicationsManager.listener?.onMessageConversations(conversations);
 	}
-	
+
 	private handleMessageLiteThreadRetrieval(unpacker: AirUnpacker) {
 		const chatGUID = unpacker.unpackString();
 		const firstMessageID: number | undefined = unpacker.unpackBoolean() ? unpacker.unpackLong() : undefined;
 		//Unlike Android, the bottom of the chat is index 0
 		const conversationItems = unpackArray(unpacker, unpackConversationItem).reverse();
-		
+
 		this.communicationsManager.listener?.onMessageThread(chatGUID, firstMessageID, conversationItems);
 	}
-	
+
 	private handleMessageSendResult(unpacker: AirUnpacker) {
 		const requestID = unpacker.unpackShort();
 		const errorCode = mapMessageErrorCode(unpacker.unpackInt());
 		const details = unpacker.unpackNullableString();
-		
+
 		const messageError: MessageError | undefined = errorCode === undefined ? undefined : {code: errorCode, detail: details};
-		
+
 		this.communicationsManager.listener?.onSendMessageResponse(requestID, messageError);
 	}
-	
+
 	private handleMessageCreateChat(unpacker: AirUnpacker) {
 		const requestID = unpacker.unpackShort();
 		const errorCode = mapCreateChatCode(unpacker.unpackInt());
 		const details = unpacker.unpackNullableString();
-		
+
 		this.communicationsManager.listener?.onCreateChatResponse(requestID, errorCode, details);
 	}
-	
-	private handleMessageSoftwareUpdateListing(unpacker: AirUnpacker) {
-		let updateData: ServerUpdateData | undefined = undefined;
-		
-		//Read the update data
-		const updateExists = unpacker.unpackBoolean();
-		if(updateExists) {
-			const updateID = unpacker.unpackInt();
-			const protocolRequirementCount = unpacker.unpackInt();
-			const protocolRequirement: number[] = [];
-			for(let i = 0; i < protocolRequirementCount; i++) protocolRequirement.push(unpacker.unpackInt());
-			
-			const versionName = unpacker.unpackString();
-			const versionNotes = unpacker.unpackString();
-			const remoteInstallable = unpacker.unpackBoolean();
-			
-			updateData = {
-				id: updateID,
-				protocolRequirement: protocolRequirement,
-				version: versionName,
-				notes: versionNotes,
-				remoteInstallable: remoteInstallable
-			};
-		}
-		
-		this.communicationsManager.listener?.onSoftwareUpdateListing(updateData);
-	}
-	
-	private handleMessageSoftwareUpdateInstall(unpacker: AirUnpacker) {
-		const updateInstalling = unpacker.unpackBoolean();
-		
-		this.communicationsManager.listener?.onSoftwareUpdateInstall(updateInstalling);
-	}
-	
-	private handleMessageSoftwareUpdateError(unpacker: AirUnpacker) {
-		//Reading the message
-		const errorCode = mapUpdateErrorCode(unpacker.unpackInt());
-		const errorDetails = unpacker.unpackString();
-		
-		this.communicationsManager.listener?.onSoftwareUpdateError(errorCode, errorDetails);
-	}
+
 	private handleMessageFaceTimeCreateLink(unpacker: AirUnpacker) {
 		//Reading the message
 		let link: string | undefined = undefined;
 		const linkOK = unpacker.unpackBoolean();
 		if(linkOK) link = unpacker.unpackString();
-		
+
 		this.communicationsManager.listener?.onFaceTimeNewLink(link);
 	}
-	
+
 	private handleMessageFaceTimeOutgoingInitiate(unpacker: AirUnpacker) {
 		//Reading the message
 		const resultCode = mapFaceTimeInitiateCode(unpacker.unpackInt());
 		const errorDetails = unpacker.unpackNullableString();
-		
+
 		//Mapping the result code to a local error code
 		this.communicationsManager.listener?.onFaceTimeOutgoingCallInitiated(resultCode, errorDetails);
 	}
-	
+
 	private handleMessageFaceTimeOutgoingHandled(unpacker: AirUnpacker) {
 		//Reading the message
 		const resultCode = unpacker.unpackInt();
-		
+
 		if(resultCode === NRCFaceTimeCallHandled.Accepted) {
 			//Our call was accepted :)
 			const faceTimeLink = unpacker.unpackString();
@@ -481,12 +433,12 @@ export default class ClientProtocol5 extends ProtocolManager {
 			this.communicationsManager.listener?.onFaceTimeOutgoingCallError(errorDetails);
 		}
 	}
-	
+
 	private handleMessageFaceTimeIncomingCallerUpdate(unpacker: AirUnpacker) {
 		const caller = unpacker.unpackNullableString();
 		this.communicationsManager.listener?.onFaceTimeIncomingCall(caller);
 	}
-	
+
 	private handleMessageFaceTimeIncomingHandle(unpacker: AirUnpacker) {
 		const ok = unpacker.unpackBoolean();
 		if(ok) {
@@ -497,391 +449,241 @@ export default class ClientProtocol5 extends ProtocolManager {
 			this.communicationsManager.listener?.onFaceTimeIncomingCallError(errorDetails);
 		}
 	}
-	
+
 	sendPing(): boolean {
-		const packer = AirPacker.get();
-		try {
-			packer.packInt(nhtPing);
-			this.dataProxy.send(packer.toArrayBuffer(), false);
-		} finally {
-			packer.reset();
-		}
-		
+		const packer = new AirPacker();
+		packer.packInt(nhtPing);
+		this.dataProxy.send(packer.toArrayBuffer(), false);
+
 		return true;
 	}
-	
+
 	async sendAuthenticationRequest(unpacker: AirUnpacker): Promise<boolean> {
-		//Assembling the device information
-		const uaParser = new UAParser();
-		const browser = uaParser.getBrowser();
-		const os = uaParser.getOS();
-		
-		const browserName = (browser.name && browser.version) ? `${browser.name} ${browser.version}` : null;
-		const platformName = (os.name && os.version) ? `${os.name} ${os.version}` : null;
-		
-		const installationID = getInstallationID();
-		let clientName: string;
-		if(browserName && platformName) clientName = browserName + " — " + platformName;
-		else if(browserName) clientName = browserName;
-		else if(platformName) clientName = platformName;
-		else clientName = "Unknown browser";
-		const platformID = mapBrowserAM(browser.name ?? "browser");
-		
-		//Checking if the current protocol requires authentication
-		if(unpacker.unpackBoolean()) {
-			//Checking if we don't have a password to use
-			if(!isCryptoPasswordAvailable()) {
-				//Failing the connection
-				this.communicationsManager.disconnect(ConnectionErrorCode.Unauthorized);
-				return false;
-			}
-			
-			//Telling the data proxy that encrypted messages should be used
-			this.dataProxy.serverRequestsEncryption = true;
-			
-			//Reading the transmission check
-			const transmissionCheck = unpacker.unpackPayload();
-			
-			const packer = AirPacker.get();
-			try {
-				packer.packInt(nhtAuthentication);
-				
-				//Building the secure data
-				let secureData: ArrayBuffer;
-				{
-					const securePacker = AirPacker.initialize(1024);
-					securePacker.packPayload(transmissionCheck);
-					securePacker.packString(installationID);
-					securePacker.packString(clientName);
-					securePacker.packString(platformID);
-					secureData = securePacker.toArrayBuffer();
-				}
-				
-				//Encrypting the secure data and adding it to the original message
-				packer.packPayload(await encryptData(secureData));
-				
-				this.dataProxy.send(packer.toArrayBuffer(), false);
-			} finally {
-				packer.reset();
-			}
-		} else {
-			//Telling the data proxy that encrypted messages should not be used
-			this.dataProxy.serverRequestsEncryption = false;
-			
-			//Sending a response
-			const packer = AirPacker.get();
-			try {
-				packer.packInt(nhtAuthentication);
-				packer.packString(installationID);
-				packer.packString(clientName);
-				packer.packString(platformID);
-				
-				this.dataProxy.send(packer.toArrayBuffer(), true);
-			} finally {
-				packer.reset();
-			}
+		if(!unpacker.unpackBoolean()) {
+			this.communicationsManager.disconnect(ConnectionErrorCode.BadRequest);
+			return false;
 		}
-		
+		if(!isCryptoPasswordAvailable()) {
+			this.communicationsManager.disconnect(ConnectionErrorCode.Unauthorized);
+			return false;
+		}
+
+		const request = new AirPacker();
+		request.packInt(nhtAuthentication);
+		const registration = new AirPacker();
+		registration.packPayload(unpacker.unpackPayload());
+		const browser = browserName(navigator.userAgent);
+		registration.packString(getInstallationID());
+		registration.packString(browser === "Browser" ? "AirMessage for web" : `AirMessage for web (${browser})`);
+		registration.packString(browser.toLowerCase());
+
+		// The challenge and registration are encrypted together, then put
+		// inside the otherwise unencrypted authentication packet.
+		request.packPayload(await encryptData(registration.toArrayBuffer()));
+		this.dataProxy.send(request.toArrayBuffer(), false);
 		return true;
 	}
-	
+
 	sendMessage(requestID: number, conversation: ConversationTarget, message: string): boolean {
-		const packer = AirPacker.get();
-		try {
-			if(conversation.type === "linked") packer.packInt(nhtSendTextExisting);
-			else packer.packInt(nhtSendTextNew);
-			packer.packShort(requestID);
-			if(conversation.type === "linked") packer.packString(conversation.guid);
-			else {
-				packer.packStringArray(conversation.members);
-				packer.packString(conversation.service);
-			}
-			packer.packString(message);
-			
-			this.dataProxy.send(packer.toArrayBuffer(), true);
-		} finally {
-			packer.reset();
-		}
-		
+		const packer = new AirPacker();
+		if(conversation.type === "linked") packer.packInt(nhtSendTextExisting);
+		else packer.packInt(nhtSendTextNew);
+		packer.packShort(requestID);
+		packDestination(packer, conversation);
+		if(conversation.type === "unlinked") packer.packString(conversation.service);
+		packer.packString(message);
+
+		this.dataProxy.send(packer.toArrayBuffer(), true);
+
 		return true;
 	}
-	
+
 	async sendFile(requestID: number, conversation: ConversationTarget, file: File, progressCallback: (bytesUploaded: number) => void): Promise<string> {
-		//TODO find some way to stream deflate
-		const fileData = await file.arrayBuffer();
-		const hash = SparkMD5.ArrayBuffer.hash(fileData);
-		const compressedData = pako.deflate(new Uint8Array(fileData));
-		
 		try {
-			//Reading the file
-			let chunkIndex = 0;
-			let readOffset = 0;
-			while(readOffset < compressedData.length) {
-				const newOffset = readOffset + attachmentChunkSize;
-				const chunkData = compressedData.slice(readOffset, newOffset);
-				
-				//Uploading the data
-				const packer = AirPacker.get();
-				try {
-					if(conversation.type === "linked") packer.packInt(nhtSendFileExisting);
-					else packer.packInt(nhtSendFileNew);
-					
-					packer.packShort(requestID);
-					packer.packInt(chunkIndex);
-					packer.packBoolean(newOffset >= file.size); //Is this the last part?
-					
-					packer.packPayload(chunkData);
-					if(chunkIndex === 0) {
-						packer.packString(file.name);
-						if(conversation.type === "linked") packer.packString(conversation.guid);
-						else {
-							packer.packStringArray(conversation.members);
-							packer.packString(conversation.service);
-						}
-					}
-					
-					this.dataProxy.send(packer.toArrayBuffer(), true);
-				} finally {
-					packer.reset();
+			const data = await file.arrayBuffer();
+			const checksum = SparkMD5.ArrayBuffer.hash(data);
+			const compressed = deflate(new Uint8Array(data));
+			for(let offset = 0, index = 0; offset < compressed.length; offset += attachmentChunkSize, index++) {
+				const end = Math.min(offset + attachmentChunkSize, compressed.length);
+				const packet = new AirPacker(end - offset + 128);
+				packet.packInt(conversation.type === "linked" ? nhtSendFileExisting : nhtSendFileNew);
+				packet.packShort(requestID);
+				packet.packInt(index);
+				packet.packBoolean(end === compressed.length);
+
+				// 5.4 sends the target before every payload. 5.5 sends it
+				// after the file name on the first packet only.
+				if(this.subVersion === 4) packDestination(packet, conversation);
+				packet.packPayload(compressed.subarray(offset, end));
+				if(index === 0) {
+					packet.packString(file.name);
+					if(this.subVersion === 5) packDestination(packet, conversation);
+					if(conversation.type === "unlinked") packet.packString(conversation.service);
 				}
-				
-				//Updating the index and read offset
-				chunkIndex++;
-				readOffset = newOffset;
-				
-				//Updating the progress
-				progressCallback(Math.min(readOffset, file.size));
+				this.dataProxy.send(packet.toArrayBuffer(), true);
+				progressCallback(Math.round(end / compressed.length * file.size));
 			}
-		} catch(error) {
+			return checksum;
+		} catch {
 			return Promise.reject({code: MessageErrorCode.LocalIO} as MessageError);
 		}
-		
-		//Returning with the file's MD5 hash
-		return hash;
 	}
-	
+
 	requestAttachmentDownload(requestID: number, attachmentGUID: string): boolean {
-		const packer = AirPacker.get();
-		try {
-			packer.packInt(nhtAttachmentReq);
-			
-			packer.packShort(requestID);
-			packer.packInt(attachmentChunkSize);
-			packer.packString(attachmentGUID);
-			
-			this.dataProxy.send(packer.toArrayBuffer(), true);
-		} finally {
-			packer.reset();
-		}
-		
+		const packer = new AirPacker();
+		packer.packInt(nhtAttachmentReq);
+
+		packer.packShort(requestID);
+		packer.packInt(attachmentChunkSize);
+		packer.packString(attachmentGUID);
+
+		this.dataProxy.send(packer.toArrayBuffer(), true);
+
 		return true;
 	}
-	
+
 	requestLiteConversation(): boolean {
-		const packer = AirPacker.get();
-		try {
-			packer.packInt(nhtLiteConversationRetrieval);
-			this.dataProxy.send(packer.toArrayBuffer(), true);
-		} finally {
-			packer.reset();
-		}
-		
+		const packer = new AirPacker();
+		packer.packInt(nhtLiteConversationRetrieval);
+		this.dataProxy.send(packer.toArrayBuffer(), true);
+
 		return true;
 	}
-	
+
 	requestConversationInfo(chatGUIDs: string[]): boolean {
-		const packer = AirPacker.get();
-		try {
-			packer.packInt(nhtConversationUpdate);
-			
-			packer.packArrayHeader(chatGUIDs.length);
-			for(const chatGUID of chatGUIDs) packer.packString(chatGUID);
-			
-			this.dataProxy.send(packer.toArrayBuffer(), true);
-		} finally {
-			packer.reset();
-		}
-		
+		const packer = new AirPacker();
+		packer.packInt(nhtConversationUpdate);
+
+		packer.packStringArray(chatGUIDs);
+
+		this.dataProxy.send(packer.toArrayBuffer(), true);
+
 		return true;
 	}
-	
+
 	requestLiteThread(chatGUID: string, firstMessageID?: number): boolean {
-		const packer = AirPacker.get();
-		try {
-			packer.packInt(nhtLiteThreadRetrieval);
-			packer.packString(chatGUID);
-			if(firstMessageID) {
-				packer.packBoolean(true);
-				packer.packLong(firstMessageID);
-			} else {
-				packer.packBoolean(false);
-			}
-			this.dataProxy.send(packer.toArrayBuffer(), true);
-		} finally {
-			packer.reset();
+		const packer = new AirPacker();
+		packer.packInt(nhtLiteThreadRetrieval);
+		packer.packString(chatGUID);
+		if(firstMessageID !== undefined) {
+			packer.packBoolean(true);
+			packer.packLong(firstMessageID);
+		} else {
+			packer.packBoolean(false);
 		}
-		
+		this.dataProxy.send(packer.toArrayBuffer(), true);
+
 		return true;
 	}
-	
+
 	requestChatCreation(requestID: number, members: string[], service: string): boolean {
-		const packer = AirPacker.get();
-		try {
-			packer.packInt(nhtCreateChat);
-			
-			packer.packShort(requestID);
-			packer.packArrayHeader(members.length);
-			for(const member of members) packer.packString(member);
-			packer.packString(service);
-			
-			this.dataProxy.send(packer.toArrayBuffer(), true);
-		} finally {
-			packer.reset();
-		}
-		
+		const packer = new AirPacker();
+		packer.packInt(nhtCreateChat);
+
+		packer.packShort(requestID);
+		packer.packStringArray(members);
+		packer.packString(service);
+
+		this.dataProxy.send(packer.toArrayBuffer(), true);
+
 		return true;
 	}
-	
+
 	requestRetrievalTime(timeLower: Date, timeUpper: Date): boolean {
-		const packer = AirPacker.get();
-		try {
-			packer.packInt(nhtTimeRetrieval);
-			
-			packer.packLong(timeLower.getTime());
-			packer.packLong(timeUpper.getTime());
-			
-			this.dataProxy.send(packer.toArrayBuffer(), true);
-		} finally {
-			packer.reset();
-		}
-		
+		const packer = new AirPacker();
+		packer.packInt(nhtTimeRetrieval);
+
+		packer.packLong(timeLower.getTime());
+		packer.packLong(timeUpper.getTime());
+
+		this.dataProxy.send(packer.toArrayBuffer(), true);
+
 		return true;
 	}
-	
+
 	requestRetrievalID(idLower: number, timeLower: Date, timeUpper: Date): boolean {
-		const packer = AirPacker.get();
-		try {
-			packer.packInt(nhtIDRetrieval);
-			
-			packer.packLong(idLower);
-			packer.packLong(timeLower.getTime());
-			packer.packLong(timeUpper.getTime());
-			
-			this.dataProxy.send(packer.toArrayBuffer(), true);
-		} finally {
-			packer.reset();
-		}
-		
+		const packer = new AirPacker();
+		packer.packInt(nhtIDRetrieval);
+
+		packer.packLong(idLower);
+		packer.packLong(timeLower.getTime());
+		packer.packLong(timeUpper.getTime());
+
+		this.dataProxy.send(packer.toArrayBuffer(), true);
+
 		return true;
 	}
-	
-	requestInstallRemoteUpdate(updateID: number): boolean {
-		const packer = AirPacker.get();
-		try {
-			packer.packInt(nhtSoftwareUpdateInstall);
-			packer.packInt(updateID);
-			
-			this.dataProxy.send(packer.toArrayBuffer(), true);
-		} finally {
-			packer.reset();
-		}
-		
-		return true;
-	}
-	
+
 	requestFaceTimeLink(): boolean {
-		const packer = AirPacker.get();
-		try {
-			packer.packInt(nhtFaceTimeCreateLink);
-			
-			this.dataProxy.send(packer.toArrayBuffer(), true);
-		} finally {
-			packer.reset();
-		}
-		
+		if(this.subVersion === 4) return false;
+		const packer = new AirPacker();
+		packer.packInt(nhtFaceTimeCreateLink);
+
+		this.dataProxy.send(packer.toArrayBuffer(), true);
+
 		return true;
 	}
-	
+
 	initiateFaceTimeCall(addresses: string[]): boolean {
-		const packer = AirPacker.get();
-		try {
-			packer.packInt(nhtFaceTimeOutgoingInitiate);
-			packer.packArrayHeader(addresses.length);
-			for(const address of addresses) {
-				packer.packString(address);
-			}
-			
-			this.dataProxy.send(packer.toArrayBuffer(), true);
-		} finally {
-			packer.reset();
-		}
-		
+		if(this.subVersion === 4) return false;
+		const packer = new AirPacker();
+		packer.packInt(nhtFaceTimeOutgoingInitiate);
+		packer.packStringArray(addresses);
+
+		this.dataProxy.send(packer.toArrayBuffer(), true);
+
 		return true;
 	}
-	
+
 	handleIncomingFaceTimeCall(caller: string, accept: boolean): boolean {
-		const packer = AirPacker.get();
-		try {
-			packer.packInt(nhtFaceTimeIncomingHandle);
-			packer.packString(caller);
-			packer.packBoolean(accept);
-			
-			this.dataProxy.send(packer.toArrayBuffer(), true);
-		} finally {
-			packer.reset();
-		}
-		
+		if(this.subVersion === 4) return false;
+		const packer = new AirPacker();
+		packer.packInt(nhtFaceTimeIncomingHandle);
+		packer.packString(caller);
+		packer.packBoolean(accept);
+
+		this.dataProxy.send(packer.toArrayBuffer(), true);
+
 		return true;
 	}
-	
+
 	dropFaceTimeCallServer(): boolean {
-		const packer = AirPacker.get();
-		try {
-			packer.packInt(nhtFaceTimeDisconnect);
-			
-			this.dataProxy.send(packer.toArrayBuffer(), true);
-		} finally {
-			packer.reset();
-		}
-		
+		if(this.subVersion === 4) return false;
+		const packer = new AirPacker();
+		packer.packInt(nhtFaceTimeDisconnect);
+
+		this.dataProxy.send(packer.toArrayBuffer(), true);
+
 		return true;
 	}
 }
 
-function mapBrowserAM(browser: string): AMBrowser {
-	switch(browser) {
-		case "Chrome":
-		case "Chromium":
-			return "chrome";
-		case "Safari":
-		case "Mobile Safari":
-			return "safari";
-		case "Firefox":
-			return "firefox";
-		case "Edge":
-			return "edge";
-		default:
-			return "browser";
-	}
+function browserName(userAgent: string) {
+	if(/Edg(?:e|A|iOS)?\//.test(userAgent)) return "Edge";
+	if(/(?:Firefox|FxiOS)\//.test(userAgent)) return "Firefox";
+	if(/(?:Chrome|Chromium|CriOS)\//.test(userAgent)) return "Chrome";
+	if(/Safari\//.test(userAgent)) return "Safari";
+	return "Browser";
+}
+
+function packDestination(packet: AirPacker, target: ConversationTarget) {
+	if(target.type === "linked") packet.packString(target.guid);
+	else packet.packStringArray(target.members);
 }
 
 function unpackPreviewConversation(unpacker: AirUnpacker): LinkedConversation {
 	const guid = unpacker.unpackString();
 	const service = unpacker.unpackString();
 	const name = unpacker.unpackNullableString();
-	
-	const membersLength = unpacker.unpackArrayHeader();
-	const members: string[] = [];
-	for(let i = 0; i < membersLength; i++) members[i] = unpacker.unpackString();
-	
+
+	const members = unpacker.unpackStringArray();
+
 	const previewDate = new Date(unpacker.unpackLong());
 	/*const previewSender = */unpacker.unpackNullableString();
 	const previewText = unpacker.unpackNullableString();
 	const previewSendStyle = unpacker.unpackNullableString();
-	const previewAttachmentsLength = unpacker.unpackArrayHeader();
-	const previewAttachments: string[] = [];
-	for(let i = 0; i < previewAttachmentsLength; i++) previewAttachments[i] = unpacker.unpackString();
-	
+	const previewAttachments = unpacker.unpackStringArray();
+
 	return {
 		localID: generateConversationLocalID(),
 		guid: guid,
@@ -903,16 +705,14 @@ function unpackPreviewConversation(unpacker: AirUnpacker): LinkedConversation {
 function unpackRequestedConversation(unpacker: AirUnpacker): [string, Conversation | undefined] {
 	const guid = unpacker.unpackString();
 	const available = unpacker.unpackBoolean();
-	
+
 	if(available) {
 		//Unpack the rest of the conversation data and return it
 		const service = unpacker.unpackString();
 		const name = unpacker.unpackNullableString();
-		
-		const membersLength = unpacker.unpackArrayHeader();
-		const members: string[] = [];
-		for(let i = 0; i < membersLength; i++) members[i] = unpacker.unpackString();
-		
+
+		const members = unpacker.unpackStringArray();
+
 		return [guid, {
 			localID: generateConversationLocalID(),
 			guid: guid,
@@ -936,14 +736,14 @@ function unpackRequestedConversation(unpacker: AirUnpacker): [string, Conversati
 function unpackArray<T>(unpacker: AirUnpacker, unpackerFunction: (unpacker: AirUnpacker) => T | null): T[] {
 	//Creating the array
 	const array: T[] = [];
-	
+
 	//Reading the items
 	const count = unpacker.unpackArrayHeader();
 	for(let i = 0; i < count; i++) {
 		const item = unpackerFunction(unpacker);
 		if(item) array.push(item);
 	}
-	
+
 	return array;
 }
 
@@ -954,7 +754,7 @@ function unpackConversationItem(unpacker: AirUnpacker): ConversationItem | null 
 	const guid = unpacker.unpackString();
 	const chatGuid = unpacker.unpackString();
 	const date = new Date(unpacker.unpackLong());
-	
+
 	switch(itemType) {
 		default: {
 			console.warn(`Unknown conversation item type ${itemType}`);
@@ -972,14 +772,14 @@ function unpackConversationItem(unpacker: AirUnpacker): ConversationItem | null 
 			const errorCode = mapCodeDBError(unpacker.unpackInt());
 			const error: MessageError | undefined = errorCode ? {code: errorCode} : undefined;
 			const dateRead = new Date(unpacker.unpackLong());
-		
+
 			return {
 				itemType: itemType,
 				serverID: serverID,
 				guid: guid,
 				chatGuid: chatGuid,
 				date: date,
-			
+
 				text: text,
 				subject: subject,
 				sender: sender,
@@ -996,14 +796,14 @@ function unpackConversationItem(unpacker: AirUnpacker): ConversationItem | null 
 			const user = unpacker.unpackNullableString();
 			const target = unpacker.unpackNullableString();
 			const actionType = mapParticipantActionType(unpacker.unpackInt());
-		
+
 			return {
 				itemType: itemType,
 				serverID: serverID,
 				guid: guid,
 				chatGuid: chatGuid,
 				date: date,
-			
+
 				type: actionType,
 				user: user,
 				target: target
@@ -1012,14 +812,14 @@ function unpackConversationItem(unpacker: AirUnpacker): ConversationItem | null 
 		case ConversationItemType.ChatRenameAction: {
 			const user = unpacker.unpackNullableString();
 			const chatName = unpacker.unpackNullableString();
-		
+
 			return {
 				itemType: itemType,
 				serverID: serverID,
 				guid: guid,
 				chatGuid: chatGuid,
 				date: date,
-			
+
 				user: user,
 				chatName: chatName
 			} as ChatRenameAction;
@@ -1035,7 +835,7 @@ function unpackAttachment(unpacker: AirUnpacker): AttachmentItem {
 	const checksum = unpacker.unpackNullablePayload();
 	const checksumString = checksum && arrayBufferToHex(checksum);
 	const sort = unpacker.unpackLong();
-	
+
 	return {
 		guid: guid,
 		name: name,
@@ -1049,7 +849,7 @@ function unpackModifier(unpacker: AirUnpacker): MessageModifier | null {
 	//Unpacking the shared data
 	const type = unpacker.unpackInt();
 	const messageGuid = unpacker.unpackString();
-	
+
 	switch(type) {
 		default:
 			console.warn(`Unknown modifier item type ${type}`);
@@ -1057,7 +857,7 @@ function unpackModifier(unpacker: AirUnpacker): MessageModifier | null {
 		case NSTModifierType.Activity: {
 			const status = mapCodeMessageStatus(unpacker.unpackInt());
 			const date = new Date(unpacker.unpackLong());
-		
+
 			return {
 				type: MessageModifierType.StatusUpdate,
 				messageGuid: messageGuid,
@@ -1070,9 +870,9 @@ function unpackModifier(unpacker: AirUnpacker): MessageModifier | null {
 			/*const fileGUID = */unpacker.unpackString();
 			const sender = unpacker.unpackNullableString();
 			const date = new Date(unpacker.unpackLong());
-			const data = pako.inflate(new Uint8Array(unpacker.unpackPayload()));
+			const data = inflate(unpacker.unpackPayload()).slice().buffer;
 			const dataType = unpacker.unpackString();
-		
+
 			return {
 				type: MessageModifierType.Sticker,
 				messageGuid: messageGuid,
@@ -1093,7 +893,7 @@ function unpackModifier(unpacker: AirUnpacker): MessageModifier | null {
 				console.warn(`Unknown Apple tapback type ${dbTapbackType}`);
 				return null;
 			}
-		
+
 			return {
 				type: MessageModifierType.Tapback,
 				messageGuid: messageGuid,
@@ -1227,21 +1027,6 @@ function mapTapbackType(code: number): TapbackType | undefined {
 			return TapbackType.Question;
 		default:
 			return undefined;
-	}
-}
-
-function mapUpdateErrorCode(code: number): RemoteUpdateErrorCode {
-	switch(code) {
-		case NRCUpdateError.Download:
-			return RemoteUpdateErrorCode.Download;
-		case NRCUpdateError.BadPackage:
-			return RemoteUpdateErrorCode.BadPackage;
-		case NRCUpdateError.Internal:
-			return RemoteUpdateErrorCode.Internal;
-		case NRCUpdateError.ReadOnlyVolume:
-			return RemoteUpdateErrorCode.ReadOnlyVolume;
-		default:
-			return RemoteUpdateErrorCode.Unknown;
 	}
 }
 

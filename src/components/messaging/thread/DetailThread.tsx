@@ -11,7 +11,7 @@ import MessageList from "shared/components/messaging/thread/MessageList";
 import {Box, Button, CircularProgress, Stack, Typography} from "@mui/material";
 import {DetailFrame} from "shared/components/messaging/master/DetailFrame";
 import MessageInput from "shared/components/messaging/thread/MessageInput";
-import {useConversationTitle, useIsFaceTimeSupported, useUnsubscribeContainer} from "shared/util/hookUtils";
+import {useIsFaceTimeSupported, useUnsubscribeContainer} from "shared/util/hookUtils";
 import {mapServiceName} from "shared/util/languageUtils";
 import * as ConnectionManager from "shared/connection/connectionManager";
 import {
@@ -19,6 +19,7 @@ import {
 	findMatchingUnconfirmedMessageIndex,
 	generateAttachmentLocalID,
 	generateMessageLocalID,
+	getConversationTitle,
 	isModifierStatusUpdate,
 	isModifierSticker,
 	isModifierTapback
@@ -37,7 +38,7 @@ export default function DetailThread({conversation}: {
 	const [displayState, setDisplayState] = useState<DisplayState>({type: DisplayType.Loading});
 	const [historyLoadState, setHistoryLoadState] = useState(HistoryLoadState.Idle);
 	
-	const conversationTitle = useConversationTitle(conversation);
+	const conversationTitle = getConversationTitle(conversation);
 	const faceTimeSupported = useIsFaceTimeSupported();
 	const messageSubmitEmitter = useRef(new EventEmitter<void>());
 	
@@ -71,6 +72,7 @@ export default function DetailThread({conversation}: {
 	const requestHistory = useCallback(() => {
 		//Return if this is a local conversation, or if the state is already loading or is complete
 		if(displayState.type !== DisplayType.Messages
+			|| displayState.messages.length === 0
 			|| conversation.localOnly
 			|| historyLoadState !== HistoryLoadState.Idle) return;
 		
@@ -115,6 +117,13 @@ export default function DetailThread({conversation}: {
 		loadedThreadMessages.current = conversation.localID;
 	}, [conversation.localID, requestMessages]);
 	
+	// Until the Mac assigns a GUID, this session is the only source of this thread.
+	useEffect(() => {
+		if(conversation.localOnly && displayState.type === DisplayType.Messages) {
+			localMessageCache.set(conversation.localID, displayState.messages);
+		}
+	}, [conversation.localOnly, conversation.localID, displayState]);
+
 	const handleMessageUpdate = useCallback((itemArray: ConversationItem[]) => {
 		setDisplayState((displayState) => {
 			//Ignore if the chat isn't loaded
@@ -295,7 +304,7 @@ export default function DetailThread({conversation}: {
 				if(typeof progressData === "number") {
 					//Update the upload progress
 					return {
-						progress: progressData / message.attachments[0].size * 100
+						progress: message.attachments[0].size ? progressData / message.attachments[0].size * 100 : 100
 					};
 				} else {
 					//Update the checksum
@@ -444,13 +453,13 @@ export default function DetailThread({conversation}: {
 		);
 	} else if(displayState.type === DisplayType.Loading) {
 		body = (
-			<Stack height="100%" alignItems="center" justifyContent="center">
+			<Stack sx={{height: "100%", alignItems: "center", justifyContent: "center"}}>
 				<CircularProgress />
 			</Stack>
 		);
 	} else if(displayState.type === DisplayType.Error) {
 		body = (
-			<Stack height="100%" alignItems="center" justifyContent="center">
+			<Stack sx={{height: "100%", alignItems: "center", justifyContent: "center"}}>
 				<Typography color="textSecondary" gutterBottom>Couldn&apos;t load this conversation</Typography>
 				<Button onClick={requestMessages}>Retry</Button>
 			</Stack>
@@ -492,22 +501,18 @@ export default function DetailThread({conversation}: {
 			showCall={faceTimeSupported}
 			onClickCall={startCall}>
 			<Stack
-				flexGrow={1}
-				minHeight={0}
+				sx={{flexGrow: 1, minHeight: 0}}
 				
 				onDragEnter={cancelDrag}
 				onDragLeave={cancelDrag}
 				onDragOver={handleDragOver}
 				onDrop={handleDrop}>
 				<Stack
-					flexGrow={1}
-					minHeight={0}>
+					sx={{flexGrow: 1, minHeight: 0}}>
 					{body}
 				</Stack>
 				
-				<Box
-					width="100%"
-					padding={2}>
+				<Box sx={{width: "100%", padding: 2}}>
 					<MessageInput
 						placeholder={mapServiceName(conversation.service)}
 						message={messageInput}

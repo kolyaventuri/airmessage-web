@@ -3,13 +3,14 @@ import {Box, LinearProgress, linearProgressClasses, Typography} from "@mui/mater
 
 export default function DetailLoading() {
 	return (
-		<Box
-			height="100%"
-			display="flex"
-			flexDirection="column"
-			alignItems="center"
-			justifyContent="center"
-			gap={2}>
+		<Box sx={{
+			height: "100%",
+			display: "flex",
+			flexDirection: "column",
+			alignItems: "center",
+			justifyContent: "center",
+			gap: 2
+		}}>
 			<Typography color="textSecondary">
 				Getting your messages&#8230;
 			</Typography>

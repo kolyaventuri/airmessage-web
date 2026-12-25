@@ -1,4 +1,4 @@
-import {useCallback, useContext, useEffect, useRef, useState} from "react";
+import {useCallback, useEffect, useRef, useState} from "react";
 import {
 	Conversation,
 	ConversationItem,
@@ -22,7 +22,6 @@ import {playSoundMessageIn, playSoundNotification, playSoundTapback} from "share
 import {normalizeAddress} from "shared/util/addressHelper";
 import {arrayContainsAll} from "shared/util/arrayUtils";
 import localMessageCache from "shared/state/localMessageCache";
-import {PeopleContext} from "shared/state/peopleState";
 
 interface ConversationsState {
 	conversations: Conversation[] | undefined,
@@ -34,8 +33,6 @@ interface ConversationsState {
 export default function useConversationState(activeConversationID: LocalConversationID | undefined, interactive: boolean = false): ConversationsState {
 	const [conversations, setConversations] = useState<Conversation[] | undefined>(undefined);
 	const pendingConversationDataMap = useRef(new Map<RemoteConversationID, ConversationItem[]>()).current;
-	
-	const peopleState = useContext(PeopleContext);
 	
 	const applyUpdateMessages = useCallback(async (newItems: ConversationItem[]) => {
 		//Sort new items into their conversations
@@ -57,98 +54,43 @@ export default function useConversationState(activeConversationID: LocalConversa
 			return accumulator;
 		}, new Map());
 		
-		//Find all chats (and their messages) from the server that we don't have saved locally
-		const unlinkedSortedConversationItems: Map<RemoteConversationID, ConversationItem[]> =
-			conversations === undefined
-				? new Map()
-				: new Map(
-					Array.from(sortedConversationItems.entries())
-						.filter((entry): entry is [RemoteConversationID, ConversationItem[]] =>
-							isRemoteConversationID(entry[0]) &&
-							!conversations.some((conversation) => !conversation.localOnly && conversation.guid === entry[0]))
-				);
-		
-		if(unlinkedSortedConversationItems.size > 0) {
-			//Saving the items for later reference when we have conversation information
-			for(const [chatGUID, conversationItems] of unlinkedSortedConversationItems.entries()) {
-				let pendingConversationItems = pendingConversationDataMap.get(chatGUID);
-				if(pendingConversationItems === undefined) {
-					pendingConversationItems = [];
-					pendingConversationDataMap.set(chatGUID, pendingConversationItems);
-				}
-				
-				pendingConversationItems.push(...conversationItems);
+		// Queue updates until the Mac returns metadata for a newly discovered chat.
+		// Only issue one lookup per GUID while a request is in flight.
+		const missing: RemoteConversationID[] = [];
+		for(const [chatID, items] of sortedConversationItems) {
+			if(!conversations || !isRemoteConversationID(chatID) ||
+				conversations.some(chat => !chat.localOnly && chat.guid === chatID)) continue;
+			const pending = pendingConversationDataMap.get(chatID);
+			if(pending) pending.push(...items);
+			else {
+				pendingConversationDataMap.set(chatID, items);
+				missing.push(chatID);
 			}
-			
-			//Requesting information for new chats
-			ConnectionManager.fetchConversationInfo(Array.from(unlinkedSortedConversationItems.keys()))
-				.then((result) => {
-					type LinkedGroupedConversationItems = [LinkedConversation, ConversationItem[]];
-					const linkedSortedConversationItems = result.map(([chatGUID, conversation]): LinkedGroupedConversationItems | undefined => {
-						//Remove the pending conversation if the conversation request failed
-						if(conversation === undefined) {
-							pendingConversationDataMap.delete(chatGUID);
-							return undefined;
-						}
-						
-						//Get the pending messages
-						const pendingMessages = pendingConversationDataMap.get(chatGUID);
-						
-						//Remove the pending conversation
-						pendingConversationDataMap.delete(chatGUID);
-						
-						return [conversation, pendingMessages ?? []];
-					}).filter((entry): entry is LinkedGroupedConversationItems => entry !== undefined);
-					
-					if(linkedSortedConversationItems.length > 0) {
-						//Ignore if we haven't loaded conversations yet
-						if(conversations !== undefined) {
-							//Clone the conversation array
-							const pendingConversationArray = [...conversations];
-							
-							for(const [newConversation, conversationItems] of linkedSortedConversationItems) {
-								//Skip conversations that already exist
-								if(pendingConversationArray.find((conversation) => !conversation.localOnly && conversation.guid === newConversation.guid)) continue;
-								
-								//Check if there are any local conversations with matching members
-								const matchingLocalConversationIndex = conversations.findIndex((conversation) => {
-									return conversation.localOnly &&
-										conversation.service === newConversation.service &&
-										arrayContainsAll(conversation.members, newConversation.members, normalizeAddress);
-								});
-								if(matchingLocalConversationIndex !== -1) {
-									//Copy and update the local conversation
-									const matchingLocalConversation: Conversation = {...conversations[matchingLocalConversationIndex]};
-									
-									matchingLocalConversation.localOnly = false; //Change to linked conversation
-									(matchingLocalConversation as LinkedConversation).guid = newConversation.guid;
-									matchingLocalConversation.members = newConversation.members;
-									matchingLocalConversation.name = newConversation.name;
-									
-									//Remove local cached messages (this conversation will fetch messages from the server from now on)
-									localMessageCache.delete(matchingLocalConversation.localID);
-									
-									//Update the conversation
-									pendingConversationArray[matchingLocalConversationIndex] = matchingLocalConversation;
-								} else {
-									//Add the conversation
-									sortInsertConversation(pendingConversationArray, newConversation);
-								}
-								
-								//Simulate the arrival of this conversations's pending messages
-								//to have the target conversation update properly
-								setTimeout(() => {
-									ConnectionManager.messageUpdateEmitter.notify(conversationItems);
-								});
-							}
-							
-							//Update the conversations
-							setConversations(pendingConversationArray);
-						}
-					}
-				});
 		}
-		
+
+		if(missing.length) {
+			ConnectionManager.fetchConversationInfo(missing).then(result => {
+				for(const [guid, chat] of result) {
+					if(!chat) pendingConversationDataMap.delete(guid);
+				}
+				// Merge into the latest state, including any chats added during the request.
+				setConversations(current => {
+					if(!current) return current;
+					const updated = [...current];
+					for(const [, chat] of result) {
+						if(!chat || updated.some(existing => !existing.localOnly && existing.guid === chat.guid)) continue;
+						const index = updated.findIndex(existing => existing.localOnly &&
+							existing.service === chat.service && arrayContainsAll(existing.members, chat.members, normalizeAddress));
+						if(index === -1) sortInsertConversation(updated, chat);
+						else updated[index] = {...chat, localID: updated[index].localID, preview: updated[index].preview};
+					}
+					return updated;
+				});
+			}).catch(() => {
+				for(const guid of missing) pendingConversationDataMap.delete(guid);
+			});
+		}
+
 		//Updating conversations
 		setConversations((conversations) => {
 			//Ignore if we haven't loaded conversations yet
@@ -289,7 +231,7 @@ export default function useConversationState(activeConversationID: LocalConversa
 						if(conversation === undefined) continue;
 						
 						//Sending a notification
-						getNotificationUtils().showMessageNotifications(conversation, messages, peopleState);
+						getNotificationUtils().showMessageNotifications(conversation, messages);
 					}
 				}
 			} else {
@@ -298,7 +240,7 @@ export default function useConversationState(activeConversationID: LocalConversa
 				}
 			}
 		}
-	}, [activeConversationID, conversations, setConversations, pendingConversationDataMap, interactive, peopleState]);
+	}, [activeConversationID, conversations, setConversations, pendingConversationDataMap, interactive]);
 	
 	//Subscribe to message updates
 	useEffect(() => {
@@ -306,6 +248,19 @@ export default function useConversationState(activeConversationID: LocalConversa
 		return () => ConnectionManager.messageUpdateEmitter.unsubscribe(applyUpdateMessages);
 	}, [applyUpdateMessages]);
 	
+	// Replay only after this session's listeners know the new server GUID.
+	useEffect(() => {
+		if(!conversations || !pendingConversationDataMap.size) return;
+		for(const chat of conversations) {
+			if(chat.localOnly) continue;
+			const items = pendingConversationDataMap.get(chat.guid);
+			if(!items) continue;
+			pendingConversationDataMap.delete(chat.guid);
+			localMessageCache.delete(chat.localID);
+			ConnectionManager.messageUpdateEmitter.notify(items);
+		}
+	}, [conversations, pendingConversationDataMap]);
+
 	//Subscribe to modifier updates
 	useEffect(() => {
 		if(!interactive) return;

@@ -1,6 +1,5 @@
 import React from "react";
-import {Snackbar} from "@mui/material";
-import {SnackbarCloseReason} from "@mui/material/Snackbar/Snackbar";
+import {Snackbar, SnackbarCloseReason} from "@mui/material";
 
 interface SnackbarData {
 	message: string;

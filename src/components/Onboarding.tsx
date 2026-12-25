@@ -1,84 +1,61 @@
-import React from "react";
-
-import {Box, Button, Stack, styled, Typography} from "@mui/material";
+import {useState} from "react";
+import {Alert, Box, Button, Stack, TextField, Typography} from "@mui/material";
+import LockOutlined from "@mui/icons-material/LockOutlined";
 import iconAirMessage from "shared/resources/icons/tile-airmessage.svg";
-import iconMac from "shared/resources/icons/tile-mac.svg";
-import iconGoogle from "shared/resources/icons/logo-google.svg";
 
-import AirMessageLogo from "shared/components/logo/AirMessageLogo";
+interface Props {
+	onConnect: (password: string) => void;
+	busy: boolean;
+	error?: string;
+}
 
-const OnboardingColumn = styled(Stack)({
-	maxWidth: 400
-});
-const InstructionIconImg = styled("img")({
-	width: 64,
-	height: 64
-});
-
-export default function Onboarding(props: {
-	onSignInGoogle?: (() => void)
-}) {
+export default function Onboarding({onConnect, busy, error}: Props) {
+	const [password, setPassword] = useState("");
+	const local = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+	const secure = Boolean(crypto.subtle);
 	return (
-		<Stack
-			sx={{width: "100%", height: "100%"}}
-			alignItems="center"
-			justifyContent="center">
-			<Box sx={{position: "absolute", top: 0, left: 0}} padding={2}>
-				<AirMessageLogo />
-			</Box>
-			
-			<Stack>
-				<Typography
-					variant="h4"
-					marginBottom={6}>
-					Use iMessage on any computer with AirMessage
-				</Typography>
-				
-				<Stack direction="row" gap={6}>
-					<OnboardingColumn gap={3}>
-						<Stack direction="row" gap={3}>
-							<InstructionIconImg src={iconMac} />
-							
-							<Stack>
-								<Typography variant="h5" gutterBottom>1. Set up your server</Typography>
-								<Typography variant="body1" color="textSecondary" gutterBottom>A server installed on a Mac computer is required to route your messages for you.</Typography>
-								<Typography variant="body1" color="textSecondary">Visit <a href="https://airmessage.org" style={{color: "#008EFF", textDecoration: "none"}}>airmessage.org</a> on a Mac computer to download.</Typography>
-							</Stack>
-						</Stack>
-						
-						<Stack direction="row" gap={3}>
-							<InstructionIconImg src={iconAirMessage} />
-							
-							<Stack>
-								<Typography variant="h5" gutterBottom>2. Connect your account</Typography>
-								<Typography variant="body1" color="textSecondary">Sign in with your account to get your messages on this device.</Typography>
-							</Stack>
-						</Stack>
-					</OnboardingColumn>
-					
-					<OnboardingColumn style={{flexGrow: 1}}>
-						<Typography variant="subtitle1" gutterBottom>Select a sign-in method:</Typography>
-						<Button
-							sx={{
-								marginTop: 1,
-								color: "black",
-								backgroundColor: "white",
-								textTransform: "none",
-								fontWeight: "bold",
-								"&:hover": {
-									backgroundColor: "inherit"
-								}
-							}}
-							variant="contained"
-							startIcon={<img src={iconGoogle} alt="" />}
-							onClick={props.onSignInGoogle}
-							disabled={props.onSignInGoogle === undefined}
-							fullWidth>
-							Sign in with Google
+		<Box component="main" sx={{display: "grid", minHeight: "100%", placeItems: "center", p: 3}}>
+			<Stack spacing={3} sx={{width: "100%", maxWidth: 380, alignItems: "center", textAlign: "center"}}>
+				<img src={iconAirMessage} width={76} height={76} alt="" />
+				<Box>
+					<Typography component="h1" variant="h4" sx={{fontWeight: 700, letterSpacing: "-0.04em", mb: 1}}>
+						AirMessage
+					</Typography>
+					<Typography color="text.secondary">
+						{local ? "Enter the password you set in AirMessage Server on your Mac."
+							: "Run the AirMessage bridge on this computer and open the app on localhost."}
+					</Typography>
+				</Box>
+				{local && !secure && <Alert severity="warning">Use localhost or HTTPS for a secure connection.</Alert>}
+				{error && <Alert severity="error">{error}</Alert>}
+				{local && (
+					<Stack component="form" spacing={2} sx={{width: "100%"}} onSubmit={event => {
+						event.preventDefault();
+						if(password && secure && !busy) onConnect(password);
+					}}>
+						<TextField label="Server password" type="password" autoComplete="current-password"
+							value={password} onChange={event => setPassword(event.target.value)}
+							required disabled={!secure || busy} />
+						<Button variant="contained" size="large" type="submit" disableElevation
+							disabled={!password || !secure || busy}
+							sx={{textTransform: "none", fontWeight: 600, bgcolor: "#1464d2", color: "#fff", py: 1.4}}>
+							Connect to Mac
 						</Button>
-					</OnboardingColumn>
-				</Stack>
+						<Stack direction="row" spacing={0.7} sx={{alignItems: "center", justifyContent: "center", color: "text.secondary"}}>
+							<LockOutlined sx={{fontSize: 15}} />
+							<Typography variant="body2">AirMessage forgets your password on reload.</Typography>
+						</Stack>
+					</Stack>
+				)}
+				<Box component="details" sx={{fontSize: "0.875rem", color: "text.secondary"}}>
+					<Box component="summary" sx={{cursor: "pointer", color: "primary.main"}}>Set up AirMessage Server</Box>
+					<Typography variant="body2" sx={{mt: 1}}>
+						Sign in to Messages on your Mac. Open AirMessage Server, set a password and grant Full Disk Access
+						and permission to control Messages. If your browser is on another computer, set AIRMESSAGE_HOST
+						to the Mac’s private address in .env.local and restart the bridge.
+					</Typography>
+				</Box>
 			</Stack>
-		</Stack>
+		</Box>
 	);
 }

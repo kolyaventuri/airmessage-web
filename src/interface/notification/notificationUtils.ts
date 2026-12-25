@@ -1,31 +1,29 @@
-import {Conversation, LinkedConversation, MessageItem} from "shared/data/blocks";
+import {LinkedConversation, MessageItem} from "shared/data/blocks";
 import {mimeTypeToPreview} from "shared/util/conversationUtils";
 import {appleSendStyleBubbleInvisibleInk} from "shared/data/appleConstants";
 import EventEmitter from "shared/util/eventEmitter";
-import {PeopleState} from "shared/state/peopleState";
 
 export abstract class NotificationUtils {
 	/**
-	 * Initializes the notifications interface.
-	 * This function may show user prompts, so it should only be
-	 * called when the app is ready to send notifications.
+	 * Permission requests must follow a user gesture in the browser.
 	 */
-	abstract initialize(): void;
+	abstract canRequestPermission(): boolean;
+	abstract requestPermission(): Promise<NotificationPermission>;
 	
 	/**
 	 * Shows a notification.
 	 * The platform determines whether notifications are persisted or stacked.
 	 * @param conversation The conversation of the messages
 	 * @param messages An array of message items to notify, sorted oldest to newest
-	 * @param peopleState The people state to use to look up contacts
 	 */
-	abstract showMessageNotifications(conversation: LinkedConversation, messages: MessageItem[], peopleState: PeopleState): void;
+	abstract showMessageNotifications(conversation: LinkedConversation, messages: MessageItem[]): void;
 	
 	/**
 	 * Dismisses notifications for a certain chat
 	 * @param chatID The ID of the chat to remove notifications for
 	 */
 	abstract dismissMessageNotifications(chatID: string): void;
+	abstract dismissAll(): void;
 	
 	/**
 	 * Gets an emitter that emits the conversation GUID for selected notifications

@@ -1,4 +1,4 @@
-import pako from "pako";
+import {Inflate} from "pako";
 
 export abstract class TransferAccumulator {
 	public abstract push(data: ArrayBuffer): void;
@@ -26,21 +26,34 @@ export class BasicAccumulator extends TransferAccumulator {
 }
 
 export class InflatorAccumulator extends TransferAccumulator {
-	private readonly inflator = new pako.Inflate();
-	private accumulatedDataOffset: number = 0;
-	
+	private readonly inflator = new Inflate();
+	private readonly chunks: Uint8Array<ArrayBuffer>[] = [];
+	private received = 0;
+
+	constructor(private readonly expectedSize: number) {
+		super();
+		if(expectedSize < 0) throw new RangeError("Invalid attachment size");
+		// The server reports uncompressed bytes. Count and cap the output
+		// while inflating, including highly compressible files.
+		this.inflator.onData = chunk => {
+			this.received += chunk.byteLength;
+			if(this.received > this.expectedSize) throw new RangeError("Attachment exceeds expected size");
+			this.chunks.push(chunk);
+		};
+	}
+
 	push(data: ArrayBuffer) {
-		//Adding the data to the array
-		this.inflator.push(data);
-		this.accumulatedDataOffset += data.byteLength;
+		if(!this.inflator.push(data)) throw new Error("Invalid compressed attachment");
 	}
-	
+
 	get data() {
-		if(this.inflator.err) throw this.inflator.err;
-		return new Blob([this.inflator.result as Uint8Array]);
+		if(!this.inflator.ended || this.inflator.err || this.received !== this.expectedSize) {
+			throw new Error("Incomplete attachment");
+		}
+		return new Blob(this.chunks);
 	}
-	
+
 	get length() {
-		return this.accumulatedDataOffset;
+		return this.received;
 	}
 }

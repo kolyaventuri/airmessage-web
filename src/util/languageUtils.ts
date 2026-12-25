@@ -1,11 +1,9 @@
 import {
 	AttachmentRequestErrorCode,
 	ConnectionErrorCode,
-	MessageErrorCode,
-	RemoteUpdateErrorCode
+	MessageErrorCode
 } from "shared/data/stateCodes";
 import {connect as connectToServer} from "shared/connection/connectionManager";
-import {getAuth, signOut} from "firebase/auth";
 import {appleServiceAppleMessage, appleServiceTextMessageForwarding} from "shared/data/appleConstants";
 
 export interface ErrorDisplay {
@@ -64,23 +62,16 @@ export function messageErrorToDisplay(error: MessageErrorCode): string {
 /**
  * Maps a connection error code to a human-readable description and optional action
  * @param error The error code to map
- * @param isDirect Whether the connection is made directly to the server without the use of a proxy
  */
-export function errorCodeToShortDisplay(error: ConnectionErrorCode, isDirect?: boolean): ErrorDisplay {
+export function errorCodeToShortDisplay(error: ConnectionErrorCode, disconnect: () => void): ErrorDisplay {
 	switch(error) {
 		case ConnectionErrorCode.Connection:
-		case ConnectionErrorCode.Internet:
 			return {
-				message: isDirect ? "Server not reachable" : "No internet connection",
+				message: "Server not reachable",
 			};
 		case ConnectionErrorCode.InternalError:
 			return {
 				message: "An internal error occurred",
-				button: buttonActionRetry
-			};
-		case ConnectionErrorCode.ExternalError:
-			return {
-				message: "An external error occurred",
 				button: buttonActionRetry
 			};
 		case ConnectionErrorCode.BadRequest:
@@ -106,65 +97,8 @@ export function errorCodeToShortDisplay(error: ConnectionErrorCode, isDirect?: b
 		case ConnectionErrorCode.Unauthorized:
 			return {
 				message: "Password not accepted",
-				button: buttonActionRetry
+				button: {label: "Disconnect", onClick: disconnect}
 			};
-		case ConnectionErrorCode.ConnectNoGroup:
-			return {
-				message: "Personal server not reachable",
-				button: buttonActionRetry
-			};
-		case ConnectionErrorCode.ConnectNoCapacity:
-			return {
-				message: "Connected device limit reached",
-				button: buttonActionRetry
-			};
-		case ConnectionErrorCode.ConnectAccountValidation:
-			return {
-				message: "Account verification error",
-				button: {
-					label: "Sign out",
-					onClick: () => {
-						signOut(getAuth());
-					}
-				}
-			};
-		case ConnectionErrorCode.ConnectNoActivation:
-			return {
-				message: "Account not activated"
-			};
-		case ConnectionErrorCode.ConnectOtherLocation:
-			return {
-				message: "Server computer swapped",
-				button: {
-					label: "Refresh",
-					onClick: () => {
-						window.location.reload();
-					}
-				}
-			};
-	}
-}
-
-/**
- * Maps a remote update error code to a human-readable string
- */
-export function remoteUpdateErrorCodeToDisplay(error: RemoteUpdateErrorCode): string {
-	switch(error) {
-		case RemoteUpdateErrorCode.Unknown:
-		default:
-			return "An unknown error occurred";
-		case RemoteUpdateErrorCode.Mismatch:
-			return "This update is no longer applicable";
-		case RemoteUpdateErrorCode.Download:
-			return "An error occurred while downloading the update";
-		case RemoteUpdateErrorCode.BadPackage:
-			return "An error occurred while processing the update";
-		case RemoteUpdateErrorCode.Internal:
-			return "An internal error occurred";
-		case RemoteUpdateErrorCode.ReadOnlyVolume:
-			return "On your Mac, please move AirMessage to the Applications folder to continue";
-		case RemoteUpdateErrorCode.Timeout:
-			return "Request timed out";
 	}
 }
 

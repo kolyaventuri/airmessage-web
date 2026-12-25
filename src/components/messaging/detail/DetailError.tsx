@@ -1,18 +1,19 @@
-import React, {useCallback, useState} from "react";
+import {useContext, useState} from "react";
 import styles from "./DetailError.module.css";
 import {Button, TextField, Typography} from "@mui/material";
-import {LockRounded, WifiOffRounded} from "@mui/icons-material";
+import LockRounded from "@mui/icons-material/LockRounded";
+import WifiOffRounded from "@mui/icons-material/WifiOffRounded";
 import {ConnectionErrorCode} from "../../../data/stateCodes";
 import {connect} from "../../../connection/connectionManager";
 import {setCryptoPassword} from "shared/util/encryptionUtils";
-import {SecureStorageKey, setSecureLS} from "shared/util/secureStorageUtils";
-import {getAuth, signOut} from "firebase/auth";
+import SessionContext from "shared/components/SessionContext";
+
+type ConnectionFailure = Exclude<ConnectionErrorCode, ConnectionErrorCode.Unauthorized>;
 
 interface ErrorDisplay {
 	title: string;
 	subtitle: string;
-	buttonPrimary?: ButtonAction;
-	buttonSecondary?: ButtonAction;
+	buttonPrimary: ButtonAction;
 }
 
 interface ButtonAction {
@@ -25,108 +26,87 @@ const buttonActionRetry: ButtonAction = {
 	onClick: connect
 };
 
-/* const buttonActionMoreInfo: ButtonAction = {
-	label: "More info",
-	onClick: () => {
-	
-	}
-}; */
-
-export default function DetailError(props: {
-	error: ConnectionErrorCode,
-	resetCallback?: VoidFunction | undefined
-}) {
+export default function DetailError(props: {error: ConnectionErrorCode}) {
 	return (
 		<div className={styles.container}>
 			<div className={styles.main}>
 				{props.error === ConnectionErrorCode.Unauthorized ? (
-					<DetailErrorAuth resetCallback={props.resetCallback} />
+					<DetailErrorAuth />
 				) : (
-					<DetailErrorMessage error={props.error} resetCallback={props.resetCallback} />
+					<DetailErrorMessage error={props.error} />
 				)}
 			</div>
 		</div>
 	);
 }
 
-function DetailErrorMessage(props: {
-	error: ConnectionErrorCode,
-	resetCallback?: VoidFunction | undefined
-}) {
-	const errorDisplay = errorCodeToDisplay(props.error);
-	
+function DetailErrorMessage(props: {error: ConnectionFailure}) {
+	const {disconnect} = useContext(SessionContext);
+	const {title, subtitle, buttonPrimary} = errorCodeToDisplay(props.error);
+
 	return (<>
 		<WifiOffRounded className={styles.icon} />
 		<div className={styles.split}>
-			<Typography variant="h4" gutterBottom>{errorDisplay.title}</Typography>
-			<Typography color="textSecondary" gutterBottom dangerouslySetInnerHTML={{__html: errorDisplay.subtitle}} />
+			<Typography variant="h5" component="h1" gutterBottom>{title}</Typography>
+			<Typography color="text.secondary" gutterBottom>{subtitle}</Typography>
 			<div className={styles.buttonRow}>
-				{errorDisplay.buttonPrimary && <Button variant="contained" disableElevation onClick={errorDisplay.buttonPrimary.onClick}>{errorDisplay.buttonPrimary.label}</Button>}
-				{errorDisplay.buttonSecondary && <Button onClick={errorDisplay.buttonSecondary.onClick}>{errorDisplay.buttonSecondary.label}</Button>}
-				
-				{props.resetCallback && (<>
-					<div style={{flexGrow: 1}} />
-					<Button onClick={props.resetCallback}>Reconfigure</Button>
-				</>)}
+				<Button variant="contained" disableElevation onClick={buttonPrimary.onClick}>{buttonPrimary.label}</Button>
+				<div style={{flexGrow: 1}} />
+				<Button onClick={disconnect}>Go back</Button>
 			</div>
 		</div>
 	</>);
 }
 
-function DetailErrorAuth(props: {resetCallback?: VoidFunction | undefined}) {
+function DetailErrorAuth() {
+	const {disconnect} = useContext(SessionContext);
 	const [password, setPassword] = useState("");
-	const updatePassword = useCallback((event: React.ChangeEvent<HTMLTextAreaElement | HTMLInputElement>) => setPassword(event.target.value), [setPassword]);
-	
 	const [isLoading, setIsLoading] = useState(false);
-	const confirm = useCallback(() => {
-		if(password.trim().length === 0) return;
-		
-		setIsLoading(true);
-		Promise.all([setCryptoPassword(password), setSecureLS(SecureStorageKey.ServerPassword, password)]).then(connect);
-	}, [setIsLoading, password]);
-	const onKeyDown = useCallback((event: React.KeyboardEvent<HTMLDivElement>) => {
-		//Confirm when enter is pressed
-		if(event.key === "Enter") {
-			confirm();
-		}
-	}, [confirm]);
-	
+	const [failed, setFailed] = useState(false);
+
 	return (<>
 		<LockRounded className={styles.icon} />
-		<div className={styles.split}>
-			<Typography variant="h4" gutterBottom>Server is password-protected</Typography>
-			<Typography color="textSecondary" gutterBottom>Please enter your server password</Typography>
-			<TextField label="Password" variant="filled" type="password" autoComplete="current-password" margin="normal" autoFocus
-					   value={password} onChange={updatePassword} onKeyDown={onKeyDown} />
-			<div className={`${styles.buttonRow} ${styles.buttonRowReverse}`}>
-				<Button variant="contained" disableElevation onClick={confirm} disabled={password.trim().length === 0 || isLoading}>Continue</Button>
-				{props.resetCallback && <Button onClick={props.resetCallback}>Reconfigure</Button>}
+		<form className={styles.split} onSubmit={async event => {
+			event.preventDefault();
+			if(!password || isLoading) return;
+			setIsLoading(true);
+			try {
+				await setCryptoPassword(password);
+				connect();
+			} catch {
+				setFailed(true);
+				setIsLoading(false);
+			}
+		}}>
+			<Typography variant="h5" component="h1" gutterBottom>
+				Password not accepted
+			</Typography>
+			<Typography color="text.secondary" gutterBottom>Enter the password set on your Mac.</Typography>
+			<TextField label="Password" type="password" autoComplete="current-password" margin="normal" autoFocus
+				error={failed} helperText={failed ? "Couldn’t prepare a secure connection." : undefined}
+				value={password} onChange={event => setPassword(event.target.value)} />
+			<div className={styles.buttonRow}>
+				<Button onClick={disconnect} disabled={isLoading}>Go back</Button>
+				<Button type="submit" variant="contained" disableElevation disabled={!password || isLoading}>Continue</Button>
 			</div>
-		</div>
+		</form>
 	</>);
 }
 
 const errorTitleSystems = "An error occurred while connecting";
 
-function errorCodeToDisplay(error: ConnectionErrorCode): ErrorDisplay {
+function errorCodeToDisplay(error: ConnectionFailure): ErrorDisplay {
 	switch(error) {
 		case ConnectionErrorCode.Connection:
-		case ConnectionErrorCode.Internet:
 			return {
 				title: "AirMessage can't be reached",
-				subtitle: "Please check your internet connection and try again",
+				subtitle: "Check that AirMessage Server is running on your Mac and that the local bridge points to its TCP address and port.",
 				buttonPrimary: buttonActionRetry
 			};
 		case ConnectionErrorCode.InternalError:
 			return {
 				title: errorTitleSystems,
 				subtitle: "An internal error occurred while trying to connect",
-				buttonPrimary: buttonActionRetry
-			};
-		case ConnectionErrorCode.ExternalError:
-			return {
-				title: errorTitleSystems,
-				subtitle: "An external error occurred while trying to connect",
 				buttonPrimary: buttonActionRetry
 			};
 		case ConnectionErrorCode.BadRequest:
@@ -150,46 +130,6 @@ function errorCodeToDisplay(error: ConnectionErrorCode): ErrorDisplay {
 			return {
 				title: "AirMessage for web isn't compatible with your personal server",
 				subtitle: "AirMessage Server is out of date - please update AirMessage Server on your Mac and try again",
-				buttonPrimary: buttonActionRetry
-			};
-		case ConnectionErrorCode.Unauthorized:
-			return {
-				title: "Your password was not accepted",
-				subtitle: "Please check your password and try again",
-				buttonPrimary: buttonActionRetry
-			};
-		case ConnectionErrorCode.ConnectNoGroup:
-			return {
-				title: "Your personal server can't be reached",
-				subtitle: "Please ensure that your Mac is turned on, connected to the internet, and is running AirMessage Server",
-				buttonPrimary: buttonActionRetry
-			};
-		case ConnectionErrorCode.ConnectNoCapacity:
-			return {
-				title: "Too many devices are connected",
-				subtitle: "You've reached your limit of connected devices. Please disconnect some other AirMessage devices from your account to continue.",
-				buttonPrimary: buttonActionRetry
-			};
-		case ConnectionErrorCode.ConnectAccountValidation:
-			return {
-				title: "Your account details couldn't be processed",
-				subtitle: "Please sign out of AirMessage for web and sign back in",
-				buttonPrimary: {
-					label: "Sign out",
-					onClick: () => {
-						signOut(getAuth());
-					}
-				}
-			};
-		case ConnectionErrorCode.ConnectNoActivation:
-			return {
-				title: "Your account isn't activated",
-				subtitle: "Unfortunately, AirMessage Cloud is not accepting new users at this moment. Please try again later.",
-			};
-		case ConnectionErrorCode.ConnectOtherLocation:
-			return {
-				title: "A change was detected in your server computer",
-				subtitle: "Please try connecting again in a few moments",
 				buttonPrimary: buttonActionRetry
 			};
 	}

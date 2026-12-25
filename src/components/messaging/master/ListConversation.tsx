@@ -1,16 +1,13 @@
-import React, {useEffect, useState} from "react";
-
 import * as ConversationUtils from "../../../util/conversationUtils";
 import {isConversationPreviewMessage} from "../../../util/conversationUtils";
 
-import {ListItemAvatar, ListItemButton, ListItemText, Typography, TypographyProps} from "@mui/material";
+import {ListItemAvatar, ListItemButton, ListItemText, Typography} from "@mui/material";
 
 import {Conversation, ConversationPreview} from "../../../data/blocks";
 import {appleSendStyleBubbleInvisibleInk} from "../../../data/appleConstants";
 import {getLastUpdateStatusTime} from "../../../util/dateUtils";
 import GroupAvatar from "./GroupAvatar";
 import {ConversationPreviewType} from "../../../data/stateCodes";
-import {useConversationTitle} from "shared/util/hookUtils";
 
 export default function ListConversation(props: {
 	conversation: Conversation;
@@ -19,27 +16,7 @@ export default function ListConversation(props: {
 	onSelected: () => void;
 }) {
 	//Getting the conversation title
-	const title = useConversationTitle(props.conversation);
-	
-	const primaryStyle: TypographyProps = props.highlighted ? {
-		color: "primary",
-		sx: {
-			fontSize: "1rem",
-			fontWeight: "bold"
-		}
-	} : {
-		sx: {
-			fontSize: "1rem",
-			fontWeight: 500
-		}
-	};
-	
-	const secondaryStyle: TypographyProps = props.highlighted ? {
-		color: "textPrimary",
-		sx: {
-			fontWeight: "bold"
-		}
-	} : {};
+	const title = ConversationUtils.getConversationTitle(props.conversation);
 	
 	return (
 		<ListItemButton
@@ -71,9 +48,14 @@ export default function ListConversation(props: {
 					}
 				}}
 				primary={title}
-				primaryTypographyProps={primaryStyle}
 				secondary={previewString(props.conversation.preview)}
-				secondaryTypographyProps={secondaryStyle} />
+				slotProps={{
+					primary: {
+						color: props.highlighted ? "primary" : undefined,
+						sx: {fontSize: "1rem", fontWeight: props.highlighted ? "bold" : 500}
+					},
+					secondary: props.highlighted ? {color: "textPrimary", sx: {fontWeight: "bold"}} : {}
+				}} />
 			<Typography
 				sx={{
 					alignSelf: "flex-start",

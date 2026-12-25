@@ -1,5 +1,5 @@
 import React from "react";
-import {InsertDriveFileRounded} from "@mui/icons-material";
+import InsertDriveFileRounded from "@mui/icons-material/InsertDriveFileRounded";
 import QueuedAttachment, {QueuedAttachmentProps} from "./QueuedAttachment";
 import {Box} from "@mui/material";
 

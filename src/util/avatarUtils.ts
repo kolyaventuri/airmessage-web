@@ -20,8 +20,8 @@ const colors = [
 ];
 
 /**
- * Gets a pseudorandom color to use for a certain contact address
+ * Gets a pseudorandom color to use for a message address
  */
-export function colorFromContact(contact: string): string {
-	return colors[Math.abs(hashString(contact)) % colors.length];
+export function colorFromAddress(address: string): string {
+	return colors[Math.abs(hashString(address)) % colors.length];
 }

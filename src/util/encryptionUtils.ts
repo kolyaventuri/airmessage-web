@@ -7,29 +7,17 @@ const cipherTransformation = "AES-GCM";
 const keyIterationCount = 10000;
 const keyLength = 128; //128 bits
 
-//Whether a request has been put in to initialize the crypto password, even if undefined
-let cryptoPasswordSet = false;
 let userKey: CryptoKey | undefined;
 
 /**
  * Sets the password to use for future cryptographic operations
  */
 export async function setCryptoPassword(password: string | undefined) {
-	cryptoPasswordSet = true;
-	
 	if(password == undefined) {
 		userKey = undefined;
 	} else {
 		userKey = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveKey"]);
 	}
-}
-
-/**
- * Gets whether {@link setCryptoPassword} has been called once
- * (even if the password as undefined)
- */
-export function isCryptoPasswordSet() {
-	return cryptoPasswordSet;
 }
 
 /**

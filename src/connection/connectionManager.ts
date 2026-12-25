@@ -1,7 +1,6 @@
-import DataProxyConnect from "shared/connection/connect/dataProxyConnect";
-import CommunicationsManager, {CommunicationsManagerListener} from "./communicationsManager";
+import type {CommunicationsManagerListener} from "./communicationsManager";
 import ClientComm5 from "./comm5/clientComm5";
-import DataProxy from "./dataProxy";
+import DataProxyDirect from "./direct/dataProxyDirect";
 import {Conversation, ConversationItem, LinkedConversation, MessageModifier} from "../data/blocks";
 import {
 	AttachmentRequestErrorCode,
@@ -10,24 +9,16 @@ import {
 	FaceTimeInitiateCode,
 	FaceTimeLinkErrorCode,
 	MessageError,
-	MessageErrorCode,
-	RemoteUpdateErrorCode
+	MessageErrorCode
 } from "../data/stateCodes";
 import EventEmitter, {CachedEventEmitter} from "../util/eventEmitter";
 import promiseTimeout from "../util/promiseTimeout";
 import {TransferAccumulator} from "./transferAccumulator";
-import {isCryptoPasswordSet, setCryptoPassword} from "shared/util/encryptionUtils";
-import {getSecureLS, SecureStorageKey} from "shared/util/secureStorageUtils";
 import FileDownloadResult from "shared/data/fileDownloadResult";
-import ServerUpdateData from "shared/data/serverUpdateData";
 import ResolveablePromiseTimeout from "shared/util/resolveablePromiseTimeout";
 import CallEvent from "shared/data/callEvent";
 import ConversationTarget from "shared/data/conversationTarget";
 import EmitterPromiseTuple from "shared/util/emitterPromiseTuple";
-
-export const warnCommVer: number[] = [5, 4]; //Warn users on a communications version older than this to update
-export const targetCommVer: number[] = [5, 5];
-export const targetCommVerString = targetCommVer.join(".");
 
 //How often to try reconnecting when disconnected
 const reconnectInterval = 8 * 1000;
@@ -35,40 +26,9 @@ const requestTimeoutMillis = 10 * 1000;
 
 type ConnectionState = "disconnected" | "connecting" | "connected";
 
-//Server information
-let _serverSystemVersion: string | undefined;
-export function getServerSystemVersion(): string | undefined {
-	return _serverSystemVersion;
-}
-let _serverSoftwareVersion: string | undefined;
-export function getServerSoftwareVersion(): string | undefined {
-	return _serverSoftwareVersion;
-}
-let _serverComputerName: string | undefined;
-export function getServerComputerName(): string | undefined {
-	return _serverComputerName;
-}
-
-//Communications manager constructor shape
-interface CreatesCommunicationsManager {
-	new(dataProxy: DataProxy): CommunicationsManager
-}
-
-//Connection values
-const communicationsPriorityList: ReadonlyArray<CreatesCommunicationsManager> = [ClientComm5];
-let reconnectTimeoutID: any | undefined;
-
-let communicationsManager: CommunicationsManager | null = null;
-let dataProxy: DataProxy = new DataProxyConnect();
-export function setDataProxy(value: DataProxy) {
-	dataProxy = value;
-}
-
-//Config values
-let disableAutomaticReconnections = false;
-export function setDisableAutomaticReconnections(value: boolean) {
-	disableAutomaticReconnections = value;
-}
+let reconnectTimeoutID: ReturnType<typeof setTimeout> | undefined;
+let sessionActive = false;
+let communicationsManager: ClientComm5 | undefined;
 
 //Listener values
 export interface ConnectionListener {
@@ -77,13 +37,6 @@ export interface ConnectionListener {
 	onClose: (reason: ConnectionErrorCode) => void;
 }
 const connectionListenerArray: ConnectionListener[] = [];
-
-export interface RemoteUpdateListener {
-	onUpdate?: (update: ServerUpdateData | undefined) => void;
-	onInitiate?: () => void;
-	onError?: (code: RemoteUpdateErrorCode, details?: string) => void;
-}
-const remoteUpdateListenerArray: RemoteUpdateListener[] = [];
 
 //Promise response values
 interface PromiseExecutor<T> {
@@ -126,6 +79,7 @@ class FileDownloadState {
 		this.promise = promise;
 		this.progressEmitter = progressEmitter;
 		this.timeoutCallback = timeoutCallback;
+		this.refreshTimeout();
 	}
 	
 	public initializeAccumulator(accumulator: TransferAccumulator) {
@@ -172,42 +126,30 @@ const messageErrorNetwork: MessageError = {code: MessageErrorCode.LocalNetwork};
 
 //State values
 let connState: ConnectionState = "disconnected";
-let isConnectingPassively = false;
 let lastServerMessageID: number | undefined = undefined;
 let lastConnectionUpdateTime: Date | undefined = undefined; //The last time the client received a message from the server
 let nextRequestID: number = 0;
 
 function onOnline() {
-	//Reconnecting
-	connect();
-}
-
-function onOffline() {
-	//Disconnecting
-	disconnect();
+	// Only accelerate retries that would have happened automatically.
+	if(reconnectTimeoutID !== undefined) connect();
 }
 
 const communicationsManagerListener: CommunicationsManagerListener = {
-	onOpen(computerName: string, systemVersion: string, softwareVersion: string, supportsFaceTime: boolean): void {
-		//Updating the state
-		updateStateConnected();
-		
-		//Recording the server information
-		_serverComputerName = computerName;
-		_serverSystemVersion = systemVersion;
-		_serverSoftwareVersion = softwareVersion;
+	onOpen(supportsFaceTime: boolean): void {
+		//Record the server information before notifying listeners.
 		faceTimeSupportedEmitter.notify(supportsFaceTime);
-		
-		//Listening for network events
-		window.addEventListener("online", onOnline);
-		window.addEventListener("offline", onOffline);
+		updateStateConnected();
 	}, onClose(reason: ConnectionErrorCode): void {
 		//Failing all pending promises
 		rejectAndClear(liteConversationPromiseArray, messageErrorNetwork);
 		rejectAndClear(conversationDetailsPromiseMap, messageErrorNetwork);
 		rejectAndClear(threadPromiseMap, messageErrorNetwork);
 		
-		for(const state of fileDownloadStateMap.values()) state.promise.reject(AttachmentRequestErrorCode.Timeout);
+		for(const state of fileDownloadStateMap.values()) {
+			state.finish();
+			state.promise.reject(AttachmentRequestErrorCode.Timeout);
+		}
 		fileDownloadStateMap.clear();
 		for(const promise of messageSendPromiseMap.values()) promise.reject(messageErrorNetwork);
 		messageSendPromiseMap.clear();
@@ -219,25 +161,14 @@ const communicationsManagerListener: CommunicationsManagerListener = {
 		faceTimeInitiatePromise?.reject(FaceTimeInitiateCode.Network);
 		faceTimeInitiatePromise = undefined;
 		
-		//Updating the state
+		communicationsManager = undefined;
 		updateStateDisconnected(reason);
 		incomingCallerEmitter.notify(undefined);
 		outgoingCalleeEmitter.notify(undefined);
-		for(const listener of remoteUpdateListenerArray) listener.onUpdate?.(undefined);
 		
-		//Checking if the error is automatically recoverable
-		if((reason === ConnectionErrorCode.Connection || reason === ConnectionErrorCode.Internet) && !disableAutomaticReconnections) {
-			//Scheduling a passive reconnection
-			reconnectTimeoutID = setTimeout(() => {
-				if(!disableAutomaticReconnections) {
-					connectPassive();
-				}
-			}, reconnectInterval);
+		if(sessionActive && reason === ConnectionErrorCode.Connection) {
+			reconnectTimeoutID = setTimeout(() => startConnection(false), reconnectInterval);
 		}
-		
-		//Removing the network event listeners
-		window.removeEventListener("online", onOnline);
-		window.removeEventListener("offline", onOffline);
 	}, onPacket(): void {
 		if(connState === "connected") {
 			//Recording the last connection update time
@@ -248,11 +179,11 @@ const communicationsManagerListener: CommunicationsManagerListener = {
 		messageUpdateEmitter.notify(data);
 	}, onConversationUpdate(data: [string, Conversation | undefined][]): void {
 		//Resolving pending promises
-		const promiseMapKey = data.map(data => data[0]).join(" ");
+		const promiseMapKey = conversationRequestKey(data.map(([guid]) => guid));
 		const promiseArray = conversationDetailsPromiseMap.get(promiseMapKey);
 		if(promiseArray) {
 			for(const promise of promiseArray) promise.resolve(data);
-			threadPromiseMap.delete(promiseMapKey);
+			conversationDetailsPromiseMap.delete(promiseMapKey);
 		}
 	}, onModifierUpdate(data: MessageModifier[]): void {
 		//Notifying the listeners
@@ -302,6 +233,7 @@ const communicationsManagerListener: CommunicationsManagerListener = {
 		if(!state) return;
 		
 		//Failing the request
+		state.finish();
 		state.promise.reject(error);
 		
 		//Removing the request
@@ -351,16 +283,6 @@ const communicationsManagerListener: CommunicationsManagerListener = {
 		}
 		
 		chatCreatePromiseMap.delete(requestID);
-	}, onSoftwareUpdateListing(updateData: ServerUpdateData | undefined): void {
-		for(const listener of remoteUpdateListenerArray) listener.onUpdate?.(updateData);
-	}, onSoftwareUpdateInstall(installing: boolean): void {
-		if(installing) {
-			for(const listener of remoteUpdateListenerArray) listener.onInitiate?.();
-		} else {
-			for(const listener of remoteUpdateListenerArray) listener.onError?.(RemoteUpdateErrorCode.Mismatch);
-		}
-	}, onSoftwareUpdateError(error: RemoteUpdateErrorCode, details: string | undefined): void {
-		for(const listener of remoteUpdateListenerArray) listener.onError?.(error, details);
 	}, onFaceTimeNewLink(faceTimeLink: string | undefined): void {
 		//Ignoring if there is no pending request
 		if(faceTimeLinkPromise === undefined) return;
@@ -430,57 +352,41 @@ function generateRequestID(): number {
 	return requestID;
 }
 
-export async function connect() {
-	//Load the password if it hasn't been loaded yet
-	if(!isCryptoPasswordSet()) {
-		try {
-			await setCryptoPassword(await getSecureLS(SecureStorageKey.ServerPassword));
-		} catch(error) {
-			console.warn(error);
-		}
-	}
-	
-	//Checking if a passive reconnection is in progress
-	if(isConnectingPassively) {
-		//Bringing the state from passive to the foreground
-		updateStateConnecting();
-		isConnectingPassively = false;
-		
-		return;
-	}
-	
-	//Cancelling the reconnect timeout if it's running
-	if(reconnectTimeoutID) {
-		clearTimeout(reconnectTimeoutID);
-		reconnectTimeoutID = undefined;
-	}
-	
-	//Setting the state to connecting
-	updateStateConnecting();
-	
-	//Connecting from the top of the priority list
-	connectFromList(0);
+/** Begin a session. React can run effect setup and cleanup twice in development. */
+export function startSession() {
+	sessionActive = true;
+	window.addEventListener("online", onOnline);
+	connect();
 }
 
-function connectPassive() {
-	//Recording the state
-	isConnectingPassively = true;
-	
-	//Clearing the timeout ID (this function can only be called when the timer expires)
+export function endSession() {
+	sessionActive = false;
+	clearTimeout(reconnectTimeoutID);
 	reconnectTimeoutID = undefined;
-	
-	//Connecting from the top of the priority list
-	connectFromList(0);
+	window.removeEventListener("online", onOnline);
+	disconnect();
+	lastServerMessageID = lastConnectionUpdateTime = undefined;
+	faceTimeSupportedEmitter.notify(false);
 }
 
-function connectFromList(index: number) {
-	communicationsManager = new communicationsPriorityList[index](dataProxy);
+export function connect() {
+	startConnection(true);
+}
+
+function startConnection(foreground: boolean) {
+	if(!sessionActive || connState !== "disconnected") return;
+	clearTimeout(reconnectTimeoutID);
+	reconnectTimeoutID = undefined;
+	if(foreground) updateStateConnecting();
+	else connState = "connecting";
+
+	communicationsManager = new ClientComm5(new DataProxyDirect());
 	communicationsManager.listener = communicationsManagerListener;
 	communicationsManager.connect();
 }
 
 export function disconnect() {
-	communicationsManager?.disconnect(ConnectionErrorCode.Internet);
+	communicationsManager?.disconnect(ConnectionErrorCode.Connection);
 }
 
 export function isConnected(): boolean {
@@ -530,6 +436,7 @@ export function sendFile(chatGUID: ConversationTarget, file: File): EmitterPromi
 	}
 	
 	//Starting a new promise
+	let timer: ReturnType<typeof setTimeout> | undefined;
 	const promise = new Promise<void>((resolve, reject) => {
 		const requestID = generateRequestID();
 		
@@ -546,7 +453,12 @@ export function sendFile(chatGUID: ConversationTarget, file: File): EmitterPromi
 				
 				//Starting a timeout for the server response
 				const timeoutError: MessageError = {code: MessageErrorCode.LocalNetwork};
-				setTimeout(() => reject(timeoutError), requestTimeoutMillis);
+				if(messageSendPromiseMap.has(requestID)) {
+					timer = setTimeout(() => {
+						messageSendPromiseMap.delete(requestID);
+						reject(timeoutError);
+					}, requestTimeoutMillis);
+				}
 			})
 			.catch((error) => {
 				//Forwarding the value to the promise
@@ -558,8 +470,8 @@ export function sendFile(chatGUID: ConversationTarget, file: File): EmitterPromi
 		
 		//Recording the promise
 		messageSendPromiseMap.set(requestID, {resolve: resolve, reject: reject});
-	});
-	
+	}).finally(() => clearTimeout(timer));
+
 	return {emitter, promise};
 }
 
@@ -577,12 +489,17 @@ export function fetchConversations(): Promise<LinkedConversation[]> {
 	}));
 }
 
+// Swift returns database matches first and unavailable conversations last.
+function conversationRequestKey(guids: string[]) {
+	return JSON.stringify([...guids].sort());
+}
+
 export function fetchConversationInfo(chatGUIDs: string[]): Promise<[string, LinkedConversation | undefined][]> {
 	//Failing immediately if there is no network connection
 	if(!isConnected()) return Promise.reject(messageErrorNetwork);
 	
 	//Starting a new promise
-	const key = chatGUIDs.join(" ");
+	const key = conversationRequestKey(chatGUIDs);
 	return requestTimeoutMap(key, conversationDetailsPromiseMap, undefined, new Promise<[string, LinkedConversation | undefined][]>((resolve, reject) => {
 		//Sending the request
 		communicationsManager!.requestConversationInfo(chatGUIDs);
@@ -632,7 +549,7 @@ export function fetchAttachment(attachmentGUID: string): EmitterPromiseTuple<Fil
 			() => {
 				//Removing and rejecting the promise
 				fileDownloadStateMap.delete(requestID);
-				reject();
+				reject(AttachmentRequestErrorCode.Timeout);
 			}
 		));
 	});
@@ -663,14 +580,6 @@ export function requestMissedMessages() {
 	} else {
 		console.warn("Trying to fetch missed messages with no last connection update time!");
 	}
-}
-
-export function installRemoteUpdate(updateID: number): void {
-	//Failing immediately if there is no network connection
-	if(!isConnected()) return;
-	
-	//Sending the request
-	communicationsManager!.requestInstallRemoteUpdate(updateID);
 }
 
 /**
@@ -768,23 +677,6 @@ export function addConnectionListener(listener: ConnectionListener) {
 export function removeConnectionListener(listener: ConnectionListener) {
 	const index = connectionListenerArray.indexOf(listener, 0);
 	if(index > -1) connectionListenerArray.splice(index, 1);
-}
-
-export function addRemoteUpdateListener(listener: RemoteUpdateListener) {
-	remoteUpdateListenerArray.push(listener);
-}
-
-export function removeRemoteUpdateListener(listener: RemoteUpdateListener) {
-	const index = remoteUpdateListenerArray.indexOf(listener, 0);
-	if(index > -1) remoteUpdateListenerArray.splice(index, 1);
-}
-
-export function getActiveCommVer(): number[] | undefined {
-	return communicationsManager?.communicationsVersion;
-}
-
-export function getActiveProxyType(): string {
-	return dataProxy.proxyType;
 }
 
 function pushKeyedArray<K, R>(map: Map<K, R[]>, key: K, value: R): void {

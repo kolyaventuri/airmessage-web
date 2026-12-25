@@ -51,10 +51,8 @@ export default function AppTheme(props: {children: React.ReactNode}) {
 		components: {
 			MuiCssBaseline: {
 				styleOverrides: {
-					"@global": {
-						html: {
-							scrollbarColor: prefersDarkMode ? "#303030 #424242" : undefined
-						}
+					html: {
+						scrollbarColor: prefersDarkMode ? "#303030 #424242" : undefined
 					}
 				}
 			}
@@ -69,7 +67,7 @@ export default function AppTheme(props: {children: React.ReactNode}) {
 	);
 }
 
-declare module "@mui/material/styles/createPalette" {
+declare module "@mui/material/styles" {
 	interface Palette {
 		messageIncoming: Palette["primary"];
 		messageOutgoing: Palette["primary"];
